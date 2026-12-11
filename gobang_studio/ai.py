@@ -19,6 +19,7 @@ class Choice:
     explanation: str
     depth: int = 0
     nodes: int = 0
+    alternatives: tuple[tuple[int, int], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -248,6 +249,7 @@ def analyze(game, level=None, *, budget=None, node_limit=None):
         except SearchLimit:
             return Choice(best.point, "按攻防棋形选点")
     completed = 0
+    decisive = False
     if len(moves) > 1:
         for depth in range(1, search.depth + 1):
             try:
@@ -256,11 +258,15 @@ def analyze(game, level=None, *, budget=None, node_limit=None):
                 break
             completed = depth
             if abs(score) >= MATE - 32:
+                decisive = True
                 break
             # Put the previous principal move first to tighten bounds.
             moves = [best] + [move for move in moves if move != best]
     explanation = "兼顾成形和封堵" if completed else "按攻防棋形选点"
-    return Choice(best.point, explanation, completed, search.nodes)
+    alternatives = () if threats or decisive else tuple(
+        move.point for move in moves if move.point != best.point
+    )[:4]
+    return Choice(best.point, explanation, completed, search.nodes, alternatives)
 
 
 def choose_move(game, level=None):

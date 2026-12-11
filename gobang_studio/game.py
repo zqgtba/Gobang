@@ -7,6 +7,7 @@ DIRECTIONS = ((1, 0), (0, 1), (1, 1), (1, -1))
 RULES = ("freestyle", "exact5", "black_forbidden")
 LEVELS = ("easy", "medium", "hard")
 MODES = ("local", "cpu")
+ENGINES = ("local", "bailian")
 
 
 class GameError(ValueError):
@@ -112,16 +113,20 @@ class Options:
     level: str = "medium"
     rule: str = "freestyle"
     human: int = BLACK
+    engine: str = "local"
 
     @classmethod
     def parse(cls, data):
         if not isinstance(data, dict):
             raise GameError("对局设置格式无效。")
         options = cls(data.get("mode", "cpu"), data.get("level", "medium"),
-                      data.get("rule", "freestyle"), data.get("human", BLACK))
+                      data.get("rule", "freestyle"), data.get("human", BLACK),
+                      data.get("engine", "local"))
         if (options.mode not in MODES or options.level not in LEVELS or options.rule not in RULES
                 or type(options.human) is not int or options.human not in (BLACK, WHITE)):
             raise GameError("对局模式、执子、难度或规则无效。")
+        if options.engine not in ENGINES or (options.mode == "local" and options.engine != "local"):
+            raise GameError("电脑对手设置无效。")
         return options
 
 
@@ -143,6 +148,10 @@ class Game:
     @property
     def finished(self):
         return self.archived or self.reason is not None
+
+    @property
+    def computer_turn(self):
+        return not self.finished and self.options.mode == "cpu" and self.turn != self.options.human
 
     def play(self, point):
         if self.finished:
@@ -213,6 +222,9 @@ class Game:
 
     def snapshot(self):
         options = asdict(self.options)
+        if self.options.engine == "local":
+            # Keep existing local snapshots and their migration fingerprints stable.
+            options.pop("engine")
         if self.archived:
             options["rule"] = "unknown"
         return {

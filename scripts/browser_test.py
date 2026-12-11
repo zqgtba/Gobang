@@ -58,12 +58,13 @@ def packaged_server(package):
                     process.wait()
 
 
-def opening(page, title, *, mode="local", human="1"):
+def opening(page, title, *, mode="local", human="1", engine="local"):
     page.get_by_role("button", name="开局", exact=True).click()
     page.get_by_label("棋谱名称").fill(title)
     page.get_by_label("对战模式").select_option(mode)
     if mode == "cpu":
         page.get_by_label("执子").select_option(human)
+        page.get_by_label("电脑对手").select_option(engine)
     page.get_by_role("button", name="开始对局").click()
     expect(page.get_by_role("heading", name=title)).to_be_visible()
 
@@ -176,6 +177,102 @@ def run(browser, url):
     print("PASS packaged browser workflow, migration, conflicts, recovery, keyboard and touch")
 
 
+def run_computer_turns(browser, url):
+    local = browser.new_page()
+    local.add_init_script("""
+        window.moveFrames = [];
+        window.landings = [];
+        window.woodHits = 0;
+        document.addEventListener("DOMContentLoaded", () => {
+            const count = document.getElementById("move-count");
+            const status = document.getElementById("game-status");
+            new MutationObserver(() => {
+                const next = [count.textContent, status.textContent, performance.now()];
+                const previous = window.moveFrames.at(-1);
+                if (!previous || previous[0] !== next[0] || previous[1] !== next[1]) window.moveFrames.push(next);
+            }).observe(document.getElementById("game-view"), {subtree: true, childList: true});
+        });
+        document.addEventListener("animationstart", (event) => {
+            if (event.animationName === "stone-land") window.landings.push(event.target.className);
+        });
+        const Audio = window.AudioContext || window.webkitAudioContext;
+        if (Audio) {
+            const original = Audio.prototype.createBufferSource;
+            Audio.prototype.createBufferSource = function () {
+                const source = original.call(this);
+                const start = source.start.bind(source);
+                source.start = (...args) => { window.woodHits += 1; return start(...args); };
+                return source;
+            };
+        }
+    """)
+    local.goto(url)
+    opening(local, "分段回合", mode="cpu")
+    point(local, "H8")
+    expect(local.locator("#move-count")).to_have_text("2 手")
+    frames = local.evaluate("window.moveFrames")
+    human_time = next(frame[2] for frame in frames if frame[:2] == ["1 手", "电脑思考中"])
+    computer_time = next(frame[2] for frame in frames if frame[0] == "2 手")
+    assert computer_time - human_time >= 500, frames
+    local.wait_for_function("window.landings.length >= 2")
+    landings = {role for event in local.evaluate("window.landings") for role in event.split()}
+    assert {"player", "computer"} <= landings
+    if local.evaluate("Boolean(window.AudioContext)"):
+        local.wait_for_function("window.woodHits >= 2")
+    local.get_by_role("button", name="音效", exact=True).click()
+    expect(local.get_by_role("button", name="音效", exact=True)).to_have_attribute("aria-pressed", "false")
+    local.reload()
+    expect(local.get_by_role("button", name="音效", exact=True)).to_have_attribute("aria-pressed", "false")
+    local.close()
+
+    cloud = browser.new_page(viewport={"width": 390, "height": 844}, has_touch=True,
+                             is_mobile=True, reduced_motion="reduce")
+    model, fixture_key = "qwen-custom:preview", "test-key-for-browser"
+    observed = []
+
+    def bailian_route(route):
+        request = route.request
+        if request.method != "POST":
+            return route.continue_()
+        data = request.post_data_json
+        if data["action"] == "bailian_check":
+            observed.append(data["bailian"])
+            return route.fulfill(json={"model": model})
+        if data["action"] == "reply":
+            observed.append(data.pop("bailian", None))
+            return route.continue_(post_data=data)
+        return route.continue_()
+
+    cloud.route("**/api/library", bailian_route)
+    cloud.goto(url)
+    cloud.get_by_role("button", name="百炼设置").click()
+    dialog = cloud.get_by_role("dialog", name="阿里云百炼")
+    dialog.get_by_label("API Key").fill(fixture_key)
+    dialog.get_by_label("模型名称").fill(model)
+    dialog.get_by_label("地域").select_option("ap-southeast-1")
+    dialog.get_by_label("工作空间 ID").fill("ws-browser")
+    dialog.get_by_role("button", name="测试连接").click()
+    expect(dialog.get_by_role("status")).to_contain_text("已返回有效落点")
+    dialog.get_by_role("button", name="保存设置").click()
+    expect(dialog).to_be_hidden()
+    opening(cloud, "百炼测试局", mode="cpu", engine="bailian")
+    point(cloud, "H8")
+    expect(cloud.locator("#move-count")).to_have_text("2 手")
+    expect(cloud.locator("#computer-result")).to_contain_text("本地引擎接续")
+    expect(cloud.locator(".landing")).to_have_count(0)
+    assert observed == [{"key": fixture_key, "model": model, "region": "ap-southeast-1",
+                         "workspace": "ws-browser"}] * 2
+    storages = cloud.evaluate("JSON.stringify([localStorage,sessionStorage])")
+    assert fixture_key not in storages
+    assert model in storages
+    cloud.reload()
+    cloud.get_by_role("button", name="百炼设置").click()
+    expect(dialog.get_by_label("API Key")).to_have_value("")
+    expect(dialog.get_by_label("模型名称")).to_have_value(model)
+    cloud.close()
+    print("PASS delayed computer turns, landing animation, sound toggle, reduced motion and Bailian settings")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("package", type=Path)
@@ -187,6 +284,7 @@ def main():
         browser = pw.chromium.launch(channel=args.channel, executable_path=args.chromium)
         try:
             run(browser, url)
+            run_computer_turns(browser, url)
         finally:
             browser.close()
 

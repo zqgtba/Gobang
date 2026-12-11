@@ -8,6 +8,8 @@
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/style.css">
   <script src="/storage.js" defer></script>
+  <script src="/effects.js" defer></script>
+  <script src="/bailian-settings.js" defer></script>
   <script src="/app.js" defer></script>
 </head>
 <body>
@@ -21,6 +23,7 @@
         <button id="show-opening" class="secondary">开局</button>
         <button id="show-game" class="secondary">对弈</button>
         <button id="show-library" class="secondary">棋谱库</button>
+        <button id="configure-bailian" class="secondary" aria-haspopup="dialog">百炼设置</button>
       </nav>
     </div>
   </header>
@@ -47,7 +50,17 @@
         <label class="select-label" id="human-field">执子
           <select name="human"><option value="1">黑方先手</option><option value="2">白方后手</option></select>
         </label>
-        <label class="select-label" id="level-field">电脑难度
+        <label class="select-label" id="engine-field">电脑对手
+          <select name="engine" aria-describedby="engine-help">
+            <option value="local">本地引擎</option>
+            <option value="bailian">阿里云百炼</option>
+          </select>
+        </label>
+        <div id="cloud-opening" class="engine-setup" hidden>
+          <p class="field-help" id="engine-help"></p>
+          <button id="configure-opening" type="button" class="secondary" aria-haspopup="dialog">配置百炼</button>
+        </div>
+        <label class="select-label" id="level-field"><span id="level-label">电脑难度</span>
           <select name="level"><option value="easy">入门</option><option value="medium" selected>标准</option><option value="hard">进阶</option></select>
         </label>
         <label class="select-label">胜负规则
@@ -62,14 +75,18 @@
       <section class="panel game-panel" aria-labelledby="game-heading">
         <div class="section-heading">
           <div><h1 id="game-heading" tabindex="-1">对局棋盘</h1><p id="game-settings"></p></div>
-          <div class="state"><span id="turn-dot" class="turn-stone" aria-hidden="true"></span><span id="game-status" role="status"></span></div>
+          <div class="state" id="turn-state">
+            <span id="turn-dot" class="turn-stone" aria-hidden="true"></span>
+            <span id="game-status" role="status"></span>
+            <span id="thinking-dots" class="thinking-dots" aria-hidden="true" hidden><i></i><i></i><i></i></span>
+          </div>
         </div>
         <div class="game-meta">
           <span id="save-status" role="status"></span>
           <label class="toggle"><input id="zoom-board" type="checkbox"> 放大棋盘</label>
         </div>
         <div class="board-scroll">
-          <div class="board-frame">
+          <div class="board-frame" id="board-frame">
             <div class="horizontal-axis" aria-hidden="true"></div>
             <div class="vertical-axis" aria-hidden="true"></div>
             <div id="board" class="board" role="group" aria-label="15 行 15 列棋盘，方向键移动，回车或空格落子"></div>
@@ -79,10 +96,14 @@
           <div class="board-actions">
             <button id="undo" class="secondary">悔棋</button>
             <button id="hint" class="secondary">落子提示</button>
-            <button id="reply" class="secondary" hidden>电脑落子</button>
+            <button id="reply" class="secondary" hidden>继续电脑回合</button>
           </div>
-          <label class="toggle"><input id="show-numbers" type="checkbox"> 显示手数</label>
+          <div class="board-preferences">
+            <label class="toggle"><input id="show-numbers" type="checkbox"> 显示手数</label>
+            <button id="toggle-sound" class="secondary sound-toggle" aria-label="音效" aria-pressed="true">音效开</button>
+          </div>
         </div>
+        <p id="computer-result" class="computer-result" role="status" hidden></p>
       </section>
       <aside class="panel history-panel" aria-labelledby="history-heading">
         <div class="section-heading"><h2 id="history-heading">落子记录</h2><span class="count" id="move-count">0 手</span></div>
@@ -123,5 +144,44 @@
       <ul id="library-list"></ul>
     </section>
   </main>
+  <dialog id="bailian-dialog" aria-labelledby="bailian-heading">
+    <form id="bailian-form" method="dialog">
+      <h2 id="bailian-heading">阿里云百炼</h2>
+      <label class="select-label">API Key
+        <input name="key" type="password" maxlength="512" autocomplete="off" spellcheck="false"
+          aria-describedby="key-help" placeholder="填入自己的百炼 API Key">
+      </label>
+      <p id="key-help" class="field-help">密钥只保留在当前页面内存中，刷新后需重新填写。</p>
+      <label class="select-label">模型名称
+        <input name="model" list="bailian-models" required maxlength="120" spellcheck="false" aria-describedby="model-help">
+      </label>
+      <datalist id="bailian-models">
+        <option value="qwen-flash" label="低延迟优先"></option>
+        <option value="qwen-plus" label="均衡选项"></option>
+      </datalist>
+      <p id="model-help" class="field-help">推荐先试 qwen-flash，也可输入控制台里的其他模型 ID。</p>
+      <div class="connection-fields">
+        <label class="select-label">地域
+          <select name="region">
+            <option value="cn-beijing">中国内地（北京）</option>
+            <option value="ap-southeast-1">新加坡</option>
+            <option value="cn-hongkong">中国香港</option>
+            <option value="us-east-1">美国（弗吉尼亚）</option>
+            <option value="eu-central-1">德国（法兰克福）</option>
+            <option value="ap-northeast-1">日本（东京）</option>
+          </select>
+        </label>
+        <label class="select-label">工作空间 ID（选填）
+          <input name="workspace" maxlength="63" spellcheck="false" placeholder="ws-…">
+        </label>
+      </div>
+      <p id="bailian-status" class="connection-status" role="status"></p>
+      <div class="dialog-actions">
+        <button id="check-bailian" type="button" class="secondary">测试连接</button>
+        <button id="close-bailian" type="button" class="secondary">取消</button>
+        <button id="save-bailian" type="submit" class="primary">保存设置</button>
+      </div>
+    </form>
+  </dialog>
 </body>
 </html>

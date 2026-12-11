@@ -36,6 +36,23 @@ const tabStorage = {
   },
 };
 
+const preferences = {
+  read(name, fallback) {
+    try {
+      return JSON.parse(localStorage.getItem("gobang-studio-preference-" + name)) ?? fallback;
+    } catch {
+      return fallback;
+    }
+  },
+  write(name, value) {
+    try {
+      localStorage.setItem("gobang-studio-preference-" + name, JSON.stringify(value));
+    } catch {
+      // Preferences may still be used in memory when storage is unavailable.
+    }
+  },
+};
+
 class ApiError extends Error {
   constructor(message, status) {
     super(message);
@@ -44,7 +61,7 @@ class ApiError extends Error {
 }
 
 async function api(payload) {
-  const options = {signal: AbortSignal.timeout(8000)};
+  const options = {signal: AbortSignal.timeout(payload?.bailian ? 12000 : 8000)};
   if (payload) {
     options.method = "POST";
     options.headers = {"Content-Type": "application/json"};

@@ -5,6 +5,7 @@ import hashlib
 import json
 from pathlib import Path
 import sqlite3
+from time import time
 from uuid import uuid4
 
 from .game import GameError
@@ -16,6 +17,10 @@ class Conflict(GameError):
 
 class Missing(GameError):
     """A game no longer available in the library."""
+
+
+class ReplyPending(GameError):
+    """Another request is already calculating this computer turn."""
 
 
 def encode(snapshot):
@@ -32,6 +37,12 @@ class Library:
                 CREATE TABLE IF NOT EXISTS games (
                     id TEXT PRIMARY KEY, revision INTEGER NOT NULL, title TEXT NOT NULL,
                     updated TEXT NOT NULL, snapshot TEXT NOT NULL, migration TEXT UNIQUE
+                )
+            """)
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS computer_replies (
+                    id TEXT PRIMARY KEY, revision INTEGER NOT NULL,
+                    owner TEXT NOT NULL, expires REAL NOT NULL
                 )
             """)
 
@@ -91,3 +102,25 @@ class Library:
             if result.rowcount != 1:
                 raise Conflict("另一窗口已保存更新。请载入最新版或另存当前局面。")
             return self._read(db, game_id)
+
+    @contextmanager
+    def claim_reply(self, game_id, revision):
+        """Claim one revision before inference, without locking SQLite during a network call."""
+        owner, now = str(uuid4()), time()
+        with self.connection() as db:
+            result = db.execute("""
+                INSERT INTO computer_replies (id, revision, owner, expires)
+                SELECT id, revision, ?, ? FROM games WHERE id=? AND revision=?
+                ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,
+                    owner=excluded.owner, expires=excluded.expires
+                WHERE computer_replies.revision < excluded.revision OR computer_replies.expires <= ?
+            """, (owner, now + 30, game_id, revision, now))
+            if result.rowcount != 1:
+                if self._read(db, game_id)["revision"] != revision:
+                    raise Conflict("另一窗口已保存更新。请载入最新版或另存当前局面。")
+                raise ReplyPending("另一窗口正在为这一步思考。请稍后重试或载入最新棋局。")
+        try:
+            yield
+        finally:
+            with self.connection() as db:
+                db.execute("DELETE FROM computer_replies WHERE id=? AND owner=?", (game_id, owner))

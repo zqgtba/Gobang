@@ -10,9 +10,10 @@ from importlib.resources import files
 from urllib.parse import urlsplit
 
 from . import __version__
-from .ai import analyze, choose_move
+from . import bailian
+from .ai import analyze
 from .game import Game, GameError, Options, import_legacy, read_record
-from .library import Conflict, Library, Missing
+from .library import Conflict, Library, Missing, ReplyPending
 
 MAX_BODY = 32 * 1024
 STATIC = {
@@ -20,26 +21,44 @@ STATIC = {
     "/style.css": ("style.css", "text/css"),
     "/app.js": ("app.js", "text/javascript"),
     "/storage.js": ("storage.js", "text/javascript"),
+    "/effects.js": ("effects.js", "text/javascript"),
+    "/bailian-settings.js": ("bailian-settings.js", "text/javascript"),
     "/icon.svg": ("icon.svg", "image/svg+xml"),
 }
 
 
-def computer_reply(game):
-    if not game.finished and game.options.mode == "cpu" and game.turn != game.options.human:
-        point = choose_move(game)
-        if point is None:
-            raise GameError("电脑没有可用落点。")
-        game.play(point)
+def computer_reply(game, cloud=None):
+    if not game.computer_turn:
+        return None
+    choice = analyze(game)
+    if choice is None:
+        raise GameError("电脑没有可用落点。")
+    point = choice.point
+    result = {"engine": "local"}
+    if game.options.engine == "bailian":
+        if choice.alternatives:
+            try:
+                settings = bailian.Settings.parse(cloud)
+                point = bailian.choose(settings, game.board, game.turn, game.options.rule,
+                                       (point, *choice.alternatives))
+                result = {"engine": "bailian", "model": settings.model}
+            except bailian.BailianError as error:
+                result["note"] = f"{error}，本手由本地引擎接续。"
+        else:
+            result["note"] = "本手由本地引擎落子 · " + choice.explanation
+    game.play(point)
+    return result
 
 
 def apply_action(game, action, payload):
     if action == "inspect":
         return game.snapshot()
     if action == "move":
-        if game.options.mode == "cpu" and game.turn != game.options.human and not game.finished:
+        if game.computer_turn:
             raise GameError("请先让电脑完成本回合。")
         game.play(payload.get("point"))
-        computer_reply(game)
+        if payload.get("deferReply") is not True and game.options.engine == "local":
+            computer_reply(game)
     elif action == "reply":
         computer_reply(game)
     elif action == "undo":
@@ -67,9 +86,12 @@ def dispatch_library(library, payload):
         raise GameError("请求格式无效。")
     action = payload.get("action")
     game_id = payload.get("id")
+    if action == "bailian_check":
+        return bailian.check(payload.get("bailian"))
     if action == "create":
         game = Game(Options.parse(payload.get("options", {})))
-        computer_reply(game)
+        if payload.get("deferReply") is not True and game.options.engine == "local":
+            computer_reply(game)
         return library.create(game.snapshot(), payload.get("title"))
     if action in ("import", "migrate"):
         game = (import_legacy(payload["text"]) if "text" in payload
@@ -96,7 +118,15 @@ def dispatch_library(library, payload):
         return record
     if type(payload.get("revision")) is not int or payload["revision"] != record["revision"]:
         raise Conflict("另一窗口已保存更新。请载入最新版或另存当前局面。")
-    snapshot = apply_action(read_record(record), action, payload)
+    game = read_record(record)
+    if action == "reply":
+        if not game.computer_turn:
+            return record
+        with library.claim_reply(game_id, record["revision"]):
+            computer = computer_reply(game, payload.get("bailian"))
+            saved = library.update(game_id, record["revision"], game.snapshot())
+        return {**saved, "computer": computer}
+    snapshot = apply_action(game, action, payload)
     if action == "hint":
         return {**record, "hint": snapshot["hint"], "explanation": snapshot["explanation"]}
     return library.update(game_id, record["revision"], snapshot)
@@ -179,6 +209,8 @@ class Handler(BaseHTTPRequestHandler):
             result = dispatch_library(library, payload) if path == "/api/library" else dispatch(payload)
         except Conflict as error:
             self.send_json(409, {"error": str(error)})
+        except ReplyPending as error:
+            self.send_json(423, {"error": str(error)})
         except Missing as error:
             self.send_json(404, {"error": str(error)})
         except sqlite3.Error:

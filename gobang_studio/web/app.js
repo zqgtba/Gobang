@@ -2,6 +2,7 @@
 
 const SIZE = 15;
 const COLS = "ABCDEFGHJKLMNOP";
+const THINKING_DELAY = 620;
 const el = (id) => document.getElementById(id);
 const form = el("config");
 const board = el("board");
@@ -14,6 +15,7 @@ const cells = [];
 let state = {
   view: "opening", game: tabStorage.read(), cursor: 0, reviewing: false, busy: false,
   offline: false, conflict: false, message: "", error: false, hint: null, timer: null, focus: 112,
+  computerTimer: null, computerPaused: false, replying: false, placement: null, lastComputer: null,
 };
 
 const coordinate = ([row, col]) => COLS[col] + (row + 1);
@@ -29,6 +31,32 @@ function cpuTurn() {
   return game && game.turn && game.options.mode === "cpu" && game.turn !== game.options.human;
 }
 
+function computerCanReply() {
+  return canAct() && state.view === "game" && !state.reviewing && cpuTurn() && !bailianSettings.open;
+}
+
+function stopComputerTimer() {
+  clearTimeout(state.computerTimer);
+  state.computerTimer = null;
+}
+
+function refresh() {
+  if (!computerCanReply()) {
+    stopComputerTimer();
+  } else if (state.computerTimer === null && !state.computerPaused) {
+    const {id, revision} = state.game;
+    state.computerTimer = setTimeout(() => {
+      state.computerTimer = null;
+      if (computerCanReply() && state.game.id === id && state.game.revision === revision) {
+        perform("reply");
+      } else {
+        render();
+      }
+    }, THINKING_DELAY + Math.floor(Math.random() * 180));
+  }
+  render();
+}
+
 function feedback(message = "", error = false) {
   state.message = message;
   state.error = error;
@@ -37,7 +65,7 @@ function feedback(message = "", error = false) {
 function setView(view, focus = true) {
   if (view !== "game") stopPlayback();
   state.view = view;
-  render();
+  refresh();
   if (focus) el(view + "-heading").focus();
 }
 
@@ -46,9 +74,11 @@ function renderStatus() {
   el("notice").textContent = state.message;
   el("notice").classList.toggle("error", state.error);
   el("retry").hidden = !state.offline;
-  el("load-latest").hidden = !state.conflict;
+  const canRefreshReply = state.computerPaused && !state.offline && state.view === "game";
+  el("load-latest").hidden = !state.conflict && !canRefreshReply;
   el("save-copy").hidden = !state.conflict;
-  for (const id of ["retry", "load-latest", "save-copy", "start-game", "open-file", "migrate"]) {
+  for (const id of ["retry", "load-latest", "save-copy", "start-game", "open-file", "migrate",
+    "configure-bailian", "configure-opening"]) {
     el(id).disabled = state.busy;
   }
 }
@@ -74,22 +104,37 @@ function gameResult(game) {
 
 function renderGame() {
   const {game, cursor, reviewing, busy, offline, conflict} = state;
-  const {mode, human, level, rule} = game.options;
+  const {mode, human, level, rule, engine} = game.options;
+  const waitingForComputer = Boolean(cpuTurn());
+  const thinking = !reviewing && (state.computerTimer !== null || state.replying);
+  const opponent = engine === "bailian" ? "百炼 · " + bailianSettings.model : "人机 · " + levelNames[level];
   el("game-heading").textContent = game.title;
-  el("game-settings").textContent = [mode === "local" ? "本地双人" : "人机 · 执" + colorName(human) + " · " + levelNames[level],
+  el("game-settings").textContent = [mode === "local" ? "本地双人" : opponent + " · 执" + colorName(human),
     ruleNames[rule], reviewing && game.reason ? gameResult(game) : null].filter(Boolean).join(" · ");
   const status = reviewing ? "复盘 · 第 " + cursor + " 手"
-    : busy ? "正在处理" : game.reason ? gameResult(game) : colorName(game.turn) + (cpuTurn() ? "待电脑落子" : "落子");
+    : thinking ? "电脑思考中"
+      : game.reason ? gameResult(game)
+        : busy ? "正在处理" : waitingForComputer ? "等待电脑落子" : colorName(game.turn) + "落子";
   el("game-status").textContent = status;
+  el("thinking-dots").hidden = !thinking;
+  el("turn-state").dataset.phase = thinking ? "thinking" : !reviewing && game.reason ? "finished" : "";
+  el("board-frame").classList.toggle("game-ended", Boolean(game.reason && cursor === game.moves.length && !game.archived));
   const color = game.winner || game.turn;
   el("turn-dot").className = "turn-stone " + (color === 1 ? "black" : color === 2 ? "white" : "");
   el("save-status").textContent = offline ? "本窗口缓存 · 等待连接"
-    : conflict ? "发现更新 · 等待处理" : busy ? "处理中…" : "已保存到本机 · 修订 " + game.revision;
+    : conflict ? "发现更新 · 等待处理" : busy && !state.replying ? "处理中…" : "已保存到本机 · 修订 " + game.revision;
   el("undo").disabled = !canAct() || reviewing || game.archived ||
     (mode === "cpu" ? game.moves.length < human : game.moves.length === 0);
-  el("hint").disabled = !canAct() || reviewing || !game.turn || Boolean(cpuTurn());
-  el("reply").hidden = reviewing || !cpuTurn();
+  el("hint").disabled = !canAct() || reviewing || !game.turn || waitingForComputer;
+  el("reply").hidden = reviewing || !waitingForComputer || thinking;
   el("reply").disabled = !canAct();
+  const {lastComputer} = state;
+  const attribution = !reviewing && lastComputer && (lastComputer.note ||
+    (lastComputer.engine === "bailian" ? "刚才一手由百炼 " + lastComputer.model + " 选择" : ""));
+  el("computer-result").hidden = !attribution;
+  el("computer-result").textContent = attribution || "";
+  el("toggle-sound").textContent = playEffects.enabled ? "音效开" : "音效关";
+  el("toggle-sound").setAttribute("aria-pressed", String(playEffects.enabled));
   for (const id of ["first", "previous"]) el(id).disabled = busy || cursor === 0;
   for (const id of ["next", "last"]) el(id).disabled = busy || cursor === game.moves.length;
   el("autoplay").disabled = busy || !game.moves.length;
@@ -106,11 +151,15 @@ function renderGame() {
 }
 
 function renderBoard() {
-  const {game, cursor, hint, reviewing} = state;
+  const {game, cursor, hint, reviewing, placement} = state;
+  state.placement = null;
   const occupied = new Map(game.moves.slice(0, cursor).map((point, step) => [pointIndex(point), step]));
   const latest = cursor ? pointIndex(game.moves[cursor - 1]) : -1;
-  const winners = new Set(cursor === game.moves.length ? game.winLine.map(pointIndex) : []);
+  const winners = new Map(cursor === game.moves.length
+    ? game.winLine.map((point, order) => [pointIndex(point), order]) : []);
   const locked = !canAct() || reviewing || !game.turn || cpuTurn();
+  board.dataset.preview = locked ? "" : game.turn === 1 ? "black" : "white";
+  board.setAttribute("aria-busy", String(state.busy));
   const showNumbers = el("show-numbers").checked;
   cells.forEach((cell, index) => {
     const step = occupied.get(index);
@@ -120,15 +169,43 @@ function renderBoard() {
       ? "，空位" : "，" + (black ? "黑棋" : "白棋") + "，第 " + (step + 1) + " 手"));
     cell.setAttribute("aria-disabled", String(Boolean(locked || step !== undefined)));
     cell.classList.toggle("hint", Boolean(hint && pointIndex(hint) === index));
-    cell.replaceChildren();
-    if (step === undefined) return;
-    const stone = document.createElement("span");
-    stone.classList.add("stone", black ? "black" : "white");
+    let stone = cell.firstElementChild;
+    if (step === undefined) {
+      if (stone) stone.remove();
+      return;
+    }
+    if (!stone || Number(stone.dataset.step) !== step) {
+      stone = document.createElement("span");
+      stone.dataset.step = step;
+      stone.classList.add("stone", black ? "black" : "white");
+      cell.replaceChildren(stone);
+    }
     stone.classList.toggle("latest", index === latest);
     stone.classList.toggle("winner", winners.has(index));
-    if (showNumbers) stone.textContent = step + 1;
-    cell.append(stone);
+    const number = showNumbers ? String(step + 1) : "";
+    if (stone.textContent !== number) stone.textContent = number;
+    if (placement && !reducedMotion.matches) {
+      if (placement.index === index) {
+        stone.classList.add("landing", placement.actor);
+        stone.addEventListener("animationend", function settled(event) {
+          if (event.animationName !== "stone-land") return;
+          stone.classList.remove("landing", placement.actor);
+          stone.removeEventListener("animationend", settled);
+        });
+      }
+      if (winners.has(index) && cell.animate) {
+        cell.animate([
+          {backgroundColor: "transparent"},
+          {backgroundColor: "#fff1ae99", offset: 0.35},
+          {backgroundColor: "transparent"},
+        ], {duration: 660, delay: 230 + winners.get(index) * 45});
+      }
+    }
   });
+  if (placement) {
+    playEffects.stone(placement.color, placement.actor);
+    if (game.reason) playEffects.finish(game);
+  }
 }
 
 function renderHistory() {
@@ -164,25 +241,33 @@ function renderHistory() {
   el("replay-position").textContent = cursor + " / " + game.moves.length;
 }
 
-function accept(game) {
+function accept(game, actor = null, computer = null) {
+  const previous = state.game;
+  const count = game.moves.length;
+  state.placement = actor && previous?.id === game.id && previous.moves.length + 1 === count
+    ? {index: pointIndex(game.moves[count - 1]), color: count % 2 ? 1 : 2, actor} : null;
+  state.lastComputer = computer;
   state.game = game;
   state.cursor = game.moves.length;
   state.reviewing = game.archived;
   state.hint = null;
   state.conflict = false;
+  state.computerPaused = false;
   el("fork-form").reset();
   if (!tabStorage.write(game)) feedback("棋谱已保存，本窗口的恢复缓存不可用。");
 }
 
-async function transact(work) {
+async function transact(work, {reply = false} = {}) {
   if (state.busy) return;
   state.busy = true;
+  state.replying = reply;
   feedback();
-  render();
+  refresh();
   try {
     await work();
     state.offline = false;
   } catch (error) {
+    if (reply) state.computerPaused = true;
     if (error.status === 409) state.conflict = true;
     if (error.status === 404 && state.game) {
       state.offline = true;
@@ -195,7 +280,8 @@ async function transact(work) {
     }
   } finally {
     state.busy = false;
-    render();
+    state.replying = false;
+    refresh();
   }
 }
 
@@ -204,17 +290,22 @@ function gameRequest(action, fields = {}) {
 }
 
 function perform(action, fields) {
-  if (!canAct()) return;
+  const isReply = action === "reply";
+  if (!(isReply ? computerCanReply() : canAct())) return;
   stopPlayback();
   void transact(async () => {
-    const result = await api(gameRequest(action, fields));
+    let request = gameRequest(action, fields);
+    if (action === "move") request.deferReply = true;
+    if (isReply && state.game.options.engine === "bailian") request.bailian = bailianSettings.credentials();
+    const result = await api(request);
     if (action === "hint") {
       state.hint = result.hint;
       if (state.hint) feedback("建议 " + coordinate(state.hint) + " · " + result.explanation);
     } else {
-      accept(result);
+      const {computer, ...game} = result;
+      accept(game, isReply ? "computer" : action === "move" ? "player" : null, computer);
     }
-  });
+  }, {reply: isReply});
 }
 
 function stopPlayback() {
@@ -227,7 +318,7 @@ function review(step) {
   state.reviewing = true;
   state.cursor = Math.max(0, Math.min(state.game.moves.length, step));
   state.hint = null;
-  render();
+  refresh();
 }
 
 function autoplay() {
@@ -276,8 +367,19 @@ function openLibrary() {
 
 function updateOptions() {
   const local = form.elements.mode.value === "local";
+  const cloud = !local && form.elements.engine.value === "bailian";
   el("human-field").hidden = local;
   el("level-field").hidden = local;
+  el("level-label").textContent = cloud ? "本地搜索难度" : "电脑难度";
+  el("engine-field").hidden = local;
+  form.elements.engine.disabled = local;
+  el("cloud-opening").hidden = !cloud;
+  el("engine-help").textContent = "";
+  if (cloud) {
+    el("engine-help").textContent = bailianSettings.credentials()
+      ? "当前模型 " + bailianSettings.model + "，异常时由本地引擎接续。"
+      : "填写 API Key 后启用百炼。未配置时由本地引擎落子。";
+  }
   el("rule-help").textContent = {
     freestyle: "任一方向连成五子或更多即获胜。",
     exact5: "任一方向恰好五连获胜，长连可以落子。",
@@ -333,6 +435,20 @@ board.addEventListener("click", (event) => {
 el("show-opening").addEventListener("click", () => setView("opening"));
 el("show-game").addEventListener("click", () => setView("game"));
 el("show-library").addEventListener("click", openLibrary);
+for (const id of ["configure-bailian", "configure-opening"]) {
+  el(id).addEventListener("click", () => {
+    bailianSettings.show();
+    refresh();
+  });
+}
+el("bailian-dialog").addEventListener("close", () => {
+  updateOptions();
+  refresh();
+});
+el("toggle-sound").addEventListener("click", () => {
+  playEffects.toggle();
+  render();
+});
 el("retry").addEventListener("click", () => {
   if (state.view === "game" && state.game) void loadGame(gameRequest("open"));
   else void transact(state.view === "library" ? populateLibrary : () => api());
@@ -351,7 +467,7 @@ el("return-live").addEventListener("click", () => {
   stopPlayback();
   state.reviewing = false;
   state.cursor = state.game.moves.length;
-  render();
+  refresh();
   cells[state.focus].focus({preventScroll: true});
 });
 el("move-list").addEventListener("click", (event) => {
@@ -368,7 +484,7 @@ form.addEventListener("submit", (event) => {
   const options = Object.fromEntries(new FormData(form));
   options.human = Number(options.human);
   const {title, ...settings} = options;
-  void loadGame({action: "create", options: settings, title});
+  void loadGame({action: "create", options: settings, title, deferReply: true});
 });
 el("fork-form").addEventListener("submit", (event) => {
   event.preventDefault();
