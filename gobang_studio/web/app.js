@@ -2,117 +2,158 @@
 
 const SIZE = 15;
 const COLS = "ABCDEFGHJKLMNOP";
-const KEY = "gobang-studio-v1";
 const el = (id) => document.getElementById(id);
 const form = el("config");
 const board = el("board");
-const controls = el("restart-dialog");
-const names = {
-  mode: { cpu: "人机对战", local: "本地双人" },
-  level: { easy: "入门", medium: "标准", hard: "进阶" },
-  rule: { freestyle: "自由五子棋", exact5: "恰好五连" },
+const ruleNames = {freestyle: "自由五子棋", exact5: "恰好五连", black_forbidden: "黑方禁手", unknown: "原规则未知"};
+const levelNames = {easy: "入门", medium: "标准", hard: "进阶"};
+const reasonNames = {five: "连五获胜", draw: "满盘和棋", overline: "黑方长连禁手",
+  double_four: "黑方四四禁手", double_three: "黑方三三禁手", no_legal_move: "黑方无合法落点",
+  legacy_result: "旧档原始结果", legacy_unfinished: "旧档记录未结束"};
+const cells = [];
+let state = {
+  view: "opening", game: tabStorage.read(), cursor: 0, reviewing: false, busy: false,
+  offline: false, conflict: false, message: "", error: false, hint: null, timer: null, focus: 112,
 };
 
-let game = {version: 1, options: {mode: "cpu", level: "medium", rule: "freestyle"},
-  moves: [], turn: 1, winner: null, draw: false, winLine: []};
-let cursor = 0;
-let busy = false;
-let hint = null;
-let newOptions = null;
-let playbackTimer = null;
-let focusIndex = 112;
-const cells = [];
+const coordinate = ([row, col]) => COLS[col] + (row + 1);
+const pointIndex = ([row, col]) => row * SIZE + col;
+const colorName = (color) => color === 1 ? "黑方" : "白方";
 
-function coordinate([row, col]) {
-  return COLS[col] + (row + 1);
+function canAct() {
+  return Boolean(state.game && !state.busy && !state.offline && !state.conflict);
 }
 
-function pointIndex([row, col]) {
-  return row * SIZE + col;
+function cpuTurn() {
+  const game = state.game;
+  return game && game.turn && game.options.mode === "cpu" && game.turn !== game.options.human;
 }
 
-function notify(message = "", error = false) {
-  el("notice").textContent = message;
-  el("notice").classList.toggle("error", error);
+function feedback(message = "", error = false) {
+  state.message = message;
+  state.error = error;
 }
 
-function syncSettings() {
-  for (const [name, value] of Object.entries(game.options)) {
-    form.elements.namedItem(name).value = value;
+function setView(view, focus = true) {
+  if (view !== "game") stopPlayback();
+  state.view = view;
+  render();
+  if (focus) el(view + "-heading").focus();
+}
+
+function renderStatus() {
+  el("feedback").hidden = !state.message && !state.offline && !state.conflict;
+  el("notice").textContent = state.message;
+  el("notice").classList.toggle("error", state.error);
+  el("retry").hidden = !state.offline;
+  el("load-latest").hidden = !state.conflict;
+  el("save-copy").hidden = !state.conflict;
+  for (const id of ["retry", "load-latest", "save-copy", "start-game", "open-file", "migrate"]) {
+    el(id).disabled = state.busy;
   }
-  showRuleDetails();
 }
 
-function showRuleDetails() {
-  form.elements.level.disabled = form.elements.mode.value === "local";
-  el("rule-help").textContent = form.elements.rule.value === "exact5"
-    ? "恰好连成五子才获胜，六连及以上可以落子。"
-    : "任一方向连成五子或更多即获胜。";
+function render() {
+  for (const view of ["opening", "game", "library"]) {
+    el(view + "-view").hidden = state.view !== view;
+    const anchor = el("show-" + view);
+    if (state.view === view) anchor.setAttribute("aria-current", "page");
+    else anchor.removeAttribute("aria-current");
+    anchor.disabled = state.busy || (view === "game" && !state.game);
+  }
+  el("migrate").hidden = !tabStorage.previous();
+  renderStatus();
+  if (state.view === "game" && state.game) renderGame();
 }
 
-function inReplay() {
-  return cursor < game.moves.length;
+function gameResult(game) {
+  const result = reasonNames[game.reason];
+  if (result && game.winner) return colorName(game.winner) + "胜 · " + result;
+  return result || "进行中";
 }
 
-function waitingForComputer() {
-  return game.options.mode === "cpu" && game.turn === 2;
+function renderGame() {
+  const {game, cursor, reviewing, busy, offline, conflict} = state;
+  const {mode, human, level, rule} = game.options;
+  el("game-heading").textContent = game.title;
+  el("game-settings").textContent = [mode === "local" ? "本地双人" : "人机 · 执" + colorName(human) + " · " + levelNames[level],
+    ruleNames[rule], reviewing && game.reason ? gameResult(game) : null].filter(Boolean).join(" · ");
+  const status = reviewing ? "复盘 · 第 " + cursor + " 手"
+    : busy ? "正在处理" : game.reason ? gameResult(game) : colorName(game.turn) + (cpuTurn() ? "待电脑落子" : "落子");
+  el("game-status").textContent = status;
+  const color = game.winner || game.turn;
+  el("turn-dot").className = "turn-stone " + (color === 1 ? "black" : color === 2 ? "white" : "");
+  el("save-status").textContent = offline ? "本窗口缓存 · 等待连接"
+    : conflict ? "发现更新 · 等待处理" : busy ? "处理中…" : "已保存到本机 · 修订 " + game.revision;
+  el("undo").disabled = !canAct() || reviewing || game.archived ||
+    (mode === "cpu" ? game.moves.length < human : game.moves.length === 0);
+  el("hint").disabled = !canAct() || reviewing || !game.turn || Boolean(cpuTurn());
+  el("reply").hidden = reviewing || !cpuTurn();
+  el("reply").disabled = !canAct();
+  for (const id of ["first", "previous"]) el(id).disabled = busy || cursor === 0;
+  for (const id of ["next", "last"]) el(id).disabled = busy || cursor === game.moves.length;
+  el("autoplay").disabled = busy || !game.moves.length;
+  el("autoplay").textContent = state.timer ? "暂停播放" : "播放棋谱";
+  el("autoplay").setAttribute("aria-pressed", String(Boolean(state.timer)));
+  el("return-live").hidden = !reviewing || game.archived;
+  const forkForm = el("fork-form");
+  forkForm.hidden = !reviewing && !game.archived;
+  forkForm.elements.rule.required = game.archived;
+  el("fork-rule-field").hidden = !game.archived;
+  el("fork").disabled = !canAct();
+  renderBoard();
+  renderHistory();
 }
 
 function renderBoard() {
-  const latest = cursor === 0 ? -1 : pointIndex(game.moves[cursor - 1]);
-  const highlighted = new Set(inReplay() ? [] : game.winLine.map(pointIndex));
-  const occupied = new Map();
+  const {game, cursor, hint, reviewing} = state;
+  const occupied = new Map(game.moves.slice(0, cursor).map((point, step) => [pointIndex(point), step]));
+  const latest = cursor ? pointIndex(game.moves[cursor - 1]) : -1;
+  const winners = new Set(cursor === game.moves.length ? game.winLine.map(pointIndex) : []);
+  const locked = !canAct() || reviewing || !game.turn || cpuTurn();
   const showNumbers = el("show-numbers").checked;
-  const blocked = busy || inReplay() || !game.turn || waitingForComputer();
-  for (let index = 0; index < cursor; index++) {
-    occupied.set(pointIndex(game.moves[index]), index);
-  }
   cells.forEach((cell, index) => {
     const step = occupied.get(index);
-    const isOccupied = step !== undefined;
-    const isBlack = step % 2 === 0;
     const point = [Math.floor(index / SIZE), index % SIZE];
-    const label = coordinate(point) + (isOccupied ? "，" + (isBlack ? "黑棋" : "白棋") + "，第 " + (step + 1) + " 手" : "，空位");
-    cell.setAttribute("aria-label", label);
-    cell.setAttribute("aria-disabled", String(Boolean(blocked || isOccupied)));
+    const black = step % 2 === 0;
+    cell.setAttribute("aria-label", coordinate(point) + (step === undefined
+      ? "，空位" : "，" + (black ? "黑棋" : "白棋") + "，第 " + (step + 1) + " 手"));
+    cell.setAttribute("aria-disabled", String(Boolean(locked || step !== undefined)));
     cell.classList.toggle("hint", Boolean(hint && pointIndex(hint) === index));
     cell.replaceChildren();
-    if (!isOccupied) return;
+    if (step === undefined) return;
     const stone = document.createElement("span");
-    stone.classList.add("stone", isBlack ? "black" : "white");
+    stone.classList.add("stone", black ? "black" : "white");
     stone.classList.toggle("latest", index === latest);
-    stone.classList.toggle("winner", highlighted.has(index));
+    stone.classList.toggle("winner", winners.has(index));
     if (showNumbers) stone.textContent = step + 1;
     cell.append(stone);
   });
 }
 
 function renderHistory() {
+  const {game, cursor, busy} = state;
   const list = el("move-list");
-  const active = list.contains(document.activeElement)
-    ? Number(document.activeElement.dataset.step) : null;
-  list.replaceChildren();
-  game.moves.forEach((point, index) => {
+  const focused = list.contains(document.activeElement) ? document.activeElement.dataset.step : null;
+  list.replaceChildren(...game.moves.map((point, index) => {
     const row = document.createElement("li");
     const button = document.createElement("button");
     button.type = "button";
     button.dataset.step = index + 1;
-    const values = [String(index + 1).padStart(2, "0"), index % 2 === 0 ? "黑方" : "白方", coordinate(point)];
-    values.forEach((value, column) => {
+    button.disabled = busy;
+    if (cursor === index + 1) button.setAttribute("aria-current", "step");
+    for (const value of [String(index + 1), colorName(index % 2 + 1), coordinate(point)]) {
       const label = document.createElement("span");
-      label.className = ["move-index", "", "coord"][column];
       label.textContent = value;
       button.append(label);
-    });
-    if (cursor === index + 1) button.setAttribute("aria-current", "step");
-    button.disabled = busy;
+    }
     row.append(button);
-    list.append(row);
-  });
-  if (active) list.querySelector('[data-step="' + active + '"]')?.focus();
+    return row;
+  }));
+  if (focused) list.querySelector('[data-step="' + focused + '"]')?.focus({preventScroll: true});
   const current = list.querySelector("[aria-current]");
   if (current) {
-    const box = el("move-list").parentElement;
+    const box = list.parentElement;
     const row = current.getBoundingClientRect();
     const visible = box.getBoundingClientRect();
     if (row.bottom > visible.bottom) box.scrollTop += row.bottom - visible.bottom + 4;
@@ -123,141 +164,139 @@ function renderHistory() {
   el("replay-position").textContent = cursor + " / " + game.moves.length;
 }
 
-function render() {
-  renderBoard();
-  renderHistory();
-  const color = game.winner || game.turn;
-  const colorName = color === 1 ? "黑方" : "白方";
-  let status = colorName + "落子";
-  if (game.winner) status = colorName + "获胜";
-  if (game.draw) status = "和棋";
-  if (waitingForComputer()) status = "等待电脑落子";
-  if (busy) status = "正在处理";
-  if (inReplay()) status = "复盘 · 第 " + cursor + " 手";
-  el("game-status").textContent = status;
-  el("turn-dot").className = "turn-stone " + (color === 1 ? "black" : color === 2 ? "white" : "");
-  const {mode, level, rule} = game.options;
-  el("game-settings").textContent = [names.mode[mode], mode === "cpu" ? names.level[level] + "难度" : null, names.rule[rule]]
-    .filter(Boolean).join(" · ");
-  el("undo").disabled = Boolean(busy || inReplay() || !game.moves.length);
-  el("hint").disabled = Boolean(busy || inReplay() || !game.turn || waitingForComputer());
-  el("reply").hidden = !waitingForComputer() || inReplay();
-  el("reply").disabled = busy;
-  for (const id of ["first", "previous"]) el(id).disabled = busy || cursor === 0;
-  for (const id of ["next", "last"]) el(id).disabled = busy || cursor === game.moves.length;
-  el("autoplay").disabled = busy || game.moves.length === 0;
-  el("autoplay").textContent = playbackTimer ? "暂停播放" : "播放棋谱";
-  el("autoplay").setAttribute("aria-pressed", String(Boolean(playbackTimer)));
-  for (const id of ["new-game", "open-file", "save-file"]) el(id).disabled = busy;
-  form.querySelector('[type="submit"]').disabled = busy;
+function accept(game) {
+  state.game = game;
+  state.cursor = game.moves.length;
+  state.reviewing = game.archived;
+  state.hint = null;
+  state.conflict = false;
+  el("fork-form").reset();
+  if (!tabStorage.write(game)) feedback("棋谱已保存，本窗口的恢复缓存不可用。");
 }
 
-async function request(action, fields = {}) {
-  const response = await fetch("/api/game", {
-    method: "POST",
-    headers: {"Content-Type": "application/json"},
-    body: JSON.stringify({action, record: game, ...fields}),
-    signal: AbortSignal.timeout(5000),
-  });
-  const result = await response.json();
-  if (!response.ok) throw new Error(result.error || "请求失败。");
-  return result;
-}
-
-function commit(snapshot, updateSettings = false) {
-  game = snapshot;
-  cursor = game.moves.length;
-  hint = null;
-  if (updateSettings) syncSettings();
-  try {
-    localStorage.setItem(KEY, JSON.stringify(game));
-  } catch {
-    notify("浏览器无法自动保存。你仍可导出棋谱。", true);
-  }
-}
-
-async function perform(action, fields, updateSettings = false) {
-  if (busy) return;
-  stopPlayback();
-  busy = true;
-  notify();
+async function transact(work) {
+  if (state.busy) return;
+  state.busy = true;
+  feedback();
   render();
   try {
-    const result = await request(action, fields);
-    if (action === "hint") {
-      hint = result.hint;
-      if (hint) notify("建议落在 " + coordinate(hint) + "。");
-    } else {
-      commit(result, updateSettings);
-    }
+    await work();
+    state.offline = false;
   } catch (error) {
-    notify(error instanceof TypeError ? "无法连接服务，请重试。" : error.message, true);
+    if (error.status === 409) state.conflict = true;
+    if (!(error instanceof ApiError) || error.status === 503) {
+      state.offline = true;
+      feedback("服务暂不可用，已保留当前棋局。重新连接后可继续。", true);
+    } else {
+      feedback(error.message, true);
+    }
   } finally {
-    busy = false;
+    state.busy = false;
     render();
   }
 }
 
-function stopPlayback() {
-  clearInterval(playbackTimer);
-  playbackTimer = null;
+function gameRequest(action, fields = {}) {
+  return {action, id: state.game.id, revision: state.game.revision, ...fields};
 }
 
-function replay(position) {
-  if (busy) return;
+function perform(action, fields) {
+  if (!canAct()) return;
   stopPlayback();
-  cursor = Math.max(0, Math.min(game.moves.length, position));
-  hint = null;
-  notify();
+  void transact(async () => {
+    const result = await api(gameRequest(action, fields));
+    if (action === "hint") {
+      state.hint = result.hint;
+      if (state.hint) feedback("建议 " + coordinate(state.hint) + " · " + result.explanation);
+    } else {
+      accept(result);
+    }
+  });
+}
+
+function stopPlayback() {
+  clearInterval(state.timer);
+  state.timer = null;
+}
+
+function review(step) {
+  stopPlayback();
+  state.reviewing = true;
+  state.cursor = Math.max(0, Math.min(state.game.moves.length, step));
+  state.hint = null;
   render();
 }
 
-function togglePlayback() {
-  if (playbackTimer) {
-    stopPlayback();
-  } else {
-    if (cursor === game.moves.length) cursor = 0;
-    hint = null;
-    notify();
-    playbackTimer = setInterval(() => {
-      cursor += 1;
-      if (cursor === game.moves.length) stopPlayback();
+function autoplay() {
+  if (state.timer) stopPlayback();
+  else {
+    review(state.cursor === state.game.moves.length ? 0 : state.cursor);
+    state.timer = setInterval(() => {
+      state.cursor++;
+      if (state.cursor === state.game.moves.length) stopPlayback();
       render();
     }, 550);
   }
   render();
 }
 
-function askNewGame(options) {
-  if (busy) return;
-  const record = {version: 1, options, moves: []};
-  if (!game.moves.length) {
-    void perform("inspect", {record}, true);
-    return;
-  }
-  newOptions = record;
-  controls.returnValue = "cancel";
-  controls.showModal();
+function loadGame(payload) {
+  stopPlayback();
+  return transact(async () => {
+    accept(await api(payload));
+    setView("game", state.view !== "game");
+  });
+}
+
+async function populateLibrary() {
+  const {games} = await api();
+  el("library-empty").hidden = games.length > 0;
+  el("library-list").replaceChildren(...games.map((game) => {
+    const row = document.createElement("li");
+    const button = document.createElement("button");
+    button.className = "secondary";
+    button.type = "button";
+    button.textContent = game.title;
+    button.addEventListener("click", () => loadGame({action: "open", id: game.id}));
+    const detail = document.createElement("span");
+    detail.textContent = [game.count + " 手", ruleNames[game.options.rule], gameResult(game),
+      new Date(game.updated).toLocaleString()].join(" · ");
+    row.append(button, detail);
+    return row;
+  }));
+}
+
+function openLibrary() {
+  setView("library");
+  void transact(populateLibrary);
+}
+
+function updateOptions() {
+  const local = form.elements.mode.value === "local";
+  el("human-field").hidden = local;
+  el("level-field").hidden = local;
+  el("rule-help").textContent = {
+    freestyle: "任一方向连成五子或更多即获胜。",
+    exact5: "任一方向恰好五连获胜，长连可以落子。",
+    black_forbidden: "黑方长连先判负；恰好五连优先于三三和四四。白方五连或长连获胜。",
+  }[form.elements.rule.value];
 }
 
 function buildBoard() {
-  const horizontal = document.querySelector(".horizontal-axis");
-  horizontal.replaceChildren();
-  const vertical = document.querySelector(".vertical-axis");
-  for (let col = 0; col < SIZE; col++) {
+  for (let index = 0; index < SIZE; index++) {
     const x = document.createElement("span");
-    x.textContent = COLS[col];
-    horizontal.append(x);
     const y = document.createElement("span");
-    y.textContent = col + 1;
-    vertical.append(y);
+    x.textContent = COLS[index];
+    y.textContent = index + 1;
+    document.querySelector(".horizontal-axis").append(x);
+    document.querySelector(".vertical-axis").append(y);
   }
   for (let index = 0; index < SIZE * SIZE; index++) {
     const cell = document.createElement("button");
     cell.type = "button";
     cell.className = "cell";
     cell.dataset.index = index;
-    cell.tabIndex = index === focusIndex ? 0 : -1;
+    cell.tabIndex = index === state.focus ? 0 : -1;
     const row = Math.floor(index / SIZE);
     const col = index % SIZE;
     cell.classList.toggle("star", (row === 7 && col === 7) || ([3, 11].includes(row) && [3, 11].includes(col)));
@@ -268,87 +307,123 @@ function buildBoard() {
 
 board.addEventListener("focusin", (event) => {
   if (!event.target.matches(".cell")) return;
-  cells[focusIndex].tabIndex = -1;
-  focusIndex = Number(event.target.dataset.index);
-  cells[focusIndex].tabIndex = 0;
+  cells[state.focus].tabIndex = -1;
+  state.focus = Number(event.target.dataset.index);
+  cells[state.focus].tabIndex = 0;
 });
 board.addEventListener("keydown", (event) => {
   const delta = {ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1]}[event.key];
   if (!delta) return;
   event.preventDefault();
   const bound = (value) => Math.max(0, Math.min(SIZE - 1, value));
-  const row = bound(Math.floor(focusIndex / SIZE) + delta[0]);
-  const col = bound(focusIndex % SIZE + delta[1]);
+  const row = bound(Math.floor(state.focus / SIZE) + delta[0]);
+  const col = bound(state.focus % SIZE + delta[1]);
   cells[row * SIZE + col].focus();
 });
 board.addEventListener("click", (event) => {
   const cell = event.target.closest(".cell");
-  if (!cell || cell.getAttribute("aria-disabled") === "true") return;
+  if (!cell || cell.getAttribute("aria-disabled") !== "false") return;
   const index = Number(cell.dataset.index);
-  void perform("move", {point: [Math.floor(index / SIZE), index % SIZE]});
+  perform("move", {point: [Math.floor(index / SIZE), index % SIZE]});
 });
 
+el("show-opening").addEventListener("click", () => setView("opening"));
+el("show-game").addEventListener("click", () => setView("game"));
+el("show-library").addEventListener("click", openLibrary);
+el("retry").addEventListener("click", () => {
+  if (state.view === "game" && state.game) void loadGame(gameRequest("open"));
+  else void transact(state.view === "library" ? populateLibrary : () => api());
+});
+el("load-latest").addEventListener("click", () => loadGame(gameRequest("open")));
+el("save-copy").addEventListener("click", () => loadGame(gameRequest("fork", {record: state.game})));
 el("undo").addEventListener("click", () => perform("undo"));
 el("hint").addEventListener("click", () => perform("hint"));
 el("reply").addEventListener("click", () => perform("reply"));
-el("first").addEventListener("click", () => replay(0));
-el("previous").addEventListener("click", () => replay(cursor - 1));
-el("next").addEventListener("click", () => replay(cursor + 1));
-el("last").addEventListener("click", () => replay(game.moves.length));
-el("autoplay").addEventListener("click", togglePlayback);
+el("first").addEventListener("click", () => review(0));
+el("previous").addEventListener("click", () => review(state.cursor - 1));
+el("next").addEventListener("click", () => review(state.cursor + 1));
+el("last").addEventListener("click", () => review(state.game.moves.length));
+el("autoplay").addEventListener("click", autoplay);
+el("return-live").addEventListener("click", () => {
+  stopPlayback();
+  state.reviewing = false;
+  state.cursor = state.game.moves.length;
+  render();
+  cells[state.focus].focus({preventScroll: true});
+});
 el("move-list").addEventListener("click", (event) => {
   const button = event.target.closest("[data-step]");
-  if (button) replay(Number(button.dataset.step));
+  if (button) review(Number(button.dataset.step));
 });
 el("show-numbers").addEventListener("change", renderBoard);
-el("new-game").addEventListener("click", () => askNewGame(game.options));
-form.addEventListener("change", showRuleDetails);
+el("zoom-board").addEventListener("change", (event) => {
+  document.querySelector(".board-frame").classList.toggle("zoomed", event.target.checked);
+});
+form.addEventListener("change", updateOptions);
 form.addEventListener("submit", (event) => {
   event.preventDefault();
-  askNewGame({mode: form.elements.mode.value, level: form.elements.level.value,
-    rule: form.elements.rule.value});
+  const options = Object.fromEntries(new FormData(form));
+  options.human = Number(options.human);
+  const {title, ...settings} = options;
+  void loadGame({action: "create", options: settings, title});
 });
-controls.addEventListener("close", () => {
-  if (controls.returnValue === "restart") void perform("inspect", {record: newOptions}, true);
-  newOptions = null;
+el("fork-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const fields = {step: state.cursor};
+  if (state.game.archived) fields.options = {...state.game.options, rule: event.target.elements.rule.value};
+  void loadGame(gameRequest("fork", fields));
 });
 el("open-file").addEventListener("click", () => el("record-file").click());
-el("record-file").addEventListener("change", async (event) => {
+el("record-file").addEventListener("change", (event) => {
   const file = event.target.files[0];
   event.target.value = "";
-  if (!file || busy) return;
-  try {
-    if (file.size > 24 * 1024) throw new Error("文件太大，棋谱上限为 24 KB。");
+  if (!file || state.busy) return;
+  void transact(async () => {
+    if (file.size > 24 * 1024) throw new ApiError("文件太大，棋谱上限为 24 KB。", 422);
     const text = (await file.text()).trim();
-    if (game.moves.length && !window.confirm("导入棋谱会替换当前对局。继续导入？")) return;
-    if (file.name.toLowerCase().endsWith(".txt")) {
-      await perform("legacy", {text}, true);
-    } else {
-      const record = JSON.parse(text);
-      if (!record || !Array.isArray(record.moves)) throw new Error("棋谱缺少落子记录。");
-      await perform("inspect", {record}, true);
+    const payload = {action: "import", title: file.name.replace(/\.(txt|json)$/i, "")};
+    if (file.name.toLowerCase().endsWith(".txt")) payload.text = text;
+    else {
+      try {
+        payload.record = JSON.parse(text);
+      } catch {
+        throw new ApiError("文件不是有效的 JSON 棋谱。", 422);
+      }
+      if (!Array.isArray(payload.record?.moves)) throw new ApiError("棋谱缺少落子记录。", 422);
+      if (typeof payload.record.title === "string") payload.title = payload.record.title;
     }
-  } catch (error) {
-    notify(error instanceof SyntaxError ? "文件不是有效的 JSON 棋谱。" : error.message, true);
-  }
+    accept(await api(payload));
+    setView("game");
+  });
+});
+el("migrate").addEventListener("click", () => {
+  const record = tabStorage.previous();
+  if (!record) return;
+  void transact(async () => {
+    accept(await api({action: "migrate", record, title: "2.0 浏览器存档"}));
+    tabStorage.markMigrated();
+    setView("game");
+  });
 });
 el("save-file").addEventListener("click", () => {
-  const {version, options, moves} = game;
-  const data = new Blob([JSON.stringify({version, options, moves}, null, 2)], {type: "application/json"});
+  const {version, options, moves, source, title, id, reason, winner} = state.game;
+  const data = new Blob([JSON.stringify({version, options, moves, source, title, id, reason, winner}, null, 2)],
+    {type: "application/json"});
   const link = document.createElement("a");
   const url = URL.createObjectURL(data);
   link.href = url;
-  link.download = "gobang-" + new Date().toISOString().slice(0, 10) + ".json";
+  link.download = "gobang-" + id.slice(0, 8) + ".json";
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 });
 
 buildBoard();
-syncSettings();
-render();
-try {
-  const stored = localStorage.getItem(KEY);
-  if (stored) void perform("inspect", {record: JSON.parse(stored)}, true);
-} catch {
-  notify("无法恢复上一次棋局。", true);
+updateOptions();
+if (state.game) {
+  state.cursor = state.game.moves.length;
+  state.reviewing = state.game.archived;
+  setView("game", false);
+  void loadGame(gameRequest("open"));
+} else {
+  render();
 }

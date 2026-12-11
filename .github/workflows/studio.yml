@@ -1,9 +1,8 @@
-name: Gobang Studio
+name: Gobang Studio candidate
 
 on:
   push:
     branches: ['refactor/**']
-    tags: ['v*']
   pull_request:
     paths:
       - 'gobang_studio/**'
@@ -15,7 +14,7 @@ permissions:
   contents: read
 
 jobs:
-  test:
+  tests:
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -28,30 +27,38 @@ jobs:
       - run: python -m unittest discover -s tests -v
       - run: python -m scripts.build_release
       - run: (cd dist && sha256sum -c *.sha256)
-      - run: python dist/*.pyz --help
+      - if: matrix.python == '3.12'
+        run: |
+          python -m pip install playwright==1.56.0
+          python -m playwright install --with-deps chromium
+          python scripts/browser_test.py dist/*.pyz
       - uses: actions/upload-artifact@v4
         if: matrix.python == '3.12'
         with:
-          name: gobang-studio-release
+          name: gobang-web-candidate
           path: dist/*
 
-  upload-release:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: test
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
+  windows-package:
+    runs-on: windows-2022
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
         with:
-          name: gobang-studio-release
-          path: dist
-      - name: Upload verified package to the draft release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
+          python-version: '3.12'
+          architecture: x64
+      - run: python -m pip install pyinstaller==6.17.0 playwright==1.56.0
+      - run: python -m unittest discover -s tests -v
+      - run: python -m scripts.build_windows
+      - name: Extract and test portable distribution
+        shell: pwsh
         run: |
-          package="gobang-studio-${TAG#v}.pyz"
-          (cd dist && sha256sum -c "$package.sha256")
-          test "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft')" = true
-          gh release upload "$TAG" "dist/$package" "dist/$package.sha256" --repo "$GITHUB_REPOSITORY"
+          $zip = Get-Item dist/*.zip
+          $expected = (Get-Content "$($zip.FullName).sha256").Split(' ')[0]
+          if ((Get-FileHash $zip).Hash -ne $expected) { throw "ZIP checksum mismatch" }
+          $target = Join-Path $env:RUNNER_TEMP 'Gobang package test'
+          Expand-Archive -Path $zip.FullName -DestinationPath $target
+          python scripts/browser_test.py (Join-Path $target 'GobangStudio/GobangStudio.exe') --channel msedge
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gobang-windows-x64-candidate
+          path: dist/*.zip*

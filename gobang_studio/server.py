@@ -1,45 +1,42 @@
 """Local HTTP application and stateless game API."""
 import argparse
 import json
+import os
+import sqlite3
+from pathlib import Path
+import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
 from urllib.parse import urlsplit
 
 from . import __version__
-from .ai import choose_move
-from .game import Game, GameError, Options, WHITE, import_legacy
+from .ai import analyze, choose_move
+from .game import Game, GameError, Options, import_legacy, read_record
+from .library import Conflict, Library, Missing
 
 MAX_BODY = 32 * 1024
 STATIC = {
     "/": ("index.html", "text/html"),
     "/style.css": ("style.css", "text/css"),
     "/app.js": ("app.js", "text/javascript"),
+    "/storage.js": ("storage.js", "text/javascript"),
     "/icon.svg": ("icon.svg", "image/svg+xml"),
 }
 
 
 def computer_reply(game):
-    if not game.finished and game.options.mode == "cpu" and game.turn == WHITE:
-        game.play(choose_move(game))
+    if not game.finished and game.options.mode == "cpu" and game.turn != game.options.human:
+        point = choose_move(game)
+        if point is None:
+            raise GameError("电脑没有可用落点。")
+        game.play(point)
 
 
-def dispatch(payload):
-    if not isinstance(payload, dict):
-        raise GameError("请求格式无效。")
-    action = payload.get("action", "inspect")
-    if action == "legacy":
-        return import_legacy(payload.get("text")).snapshot()
-
-    record = payload.get("record", {})
-    if not isinstance(record, dict):
-        raise GameError("棋谱格式无效。")
-    if type(record.get("version", 1)) is not int or record.get("version", 1) != 1:
-        raise GameError("棋谱版本不受支持。")
-    game = Game.replay(Options.parse(record.get("options", {})), record.get("moves", []))
+def apply_action(game, action, payload):
     if action == "inspect":
         return game.snapshot()
     if action == "move":
-        if game.options.mode == "cpu" and game.turn == WHITE and not game.finished:
+        if game.options.mode == "cpu" and game.turn != game.options.human and not game.finished:
             raise GameError("请先让电脑完成本回合。")
         game.play(payload.get("point"))
         computer_reply(game)
@@ -48,11 +45,61 @@ def dispatch(payload):
     elif action == "undo":
         game = game.undo()
     elif action == "hint":
-        hint = choose_move(game, "hard")
-        return {**game.snapshot(), "hint": hint}
+        choice = analyze(game, "hard")
+        return {**game.snapshot(), "hint": choice.point if choice else None,
+                "explanation": choice.explanation if choice else None}
     else:
         raise GameError("未知对局操作。")
     return game.snapshot()
+
+
+def dispatch(payload):
+    if not isinstance(payload, dict):
+        raise GameError("请求格式无效。")
+    action = payload.get("action", "inspect")
+    if action == "legacy":
+        return import_legacy(payload.get("text")).snapshot()
+    return apply_action(read_record(payload.get("record", {})), action, payload)
+
+
+def dispatch_library(library, payload):
+    if not isinstance(payload, dict):
+        raise GameError("请求格式无效。")
+    action = payload.get("action")
+    game_id = payload.get("id")
+    if action == "create":
+        game = Game(Options.parse(payload.get("options", {})))
+        computer_reply(game)
+        return library.create(game.snapshot(), payload.get("title"))
+    if action in ("import", "migrate"):
+        game = (import_legacy(payload["text"]) if "text" in payload
+                else read_record(payload.get("record")))
+        return library.create(game.snapshot(), payload.get("title"), migrate=action == "migrate")
+    if action == "fork":
+        original = library.get(game_id)
+        current = original["moves"]
+        # A conflict can preserve the old tab's exact local snapshot in a new record.
+        if "record" in payload:
+            current = read_record(payload["record"]).snapshot()["moves"]
+        step = payload.get("step", len(current))
+        if type(step) is not int or not 0 <= step <= len(current):
+            raise GameError("派生位置无效。")
+        if original["archived"] and "options" not in payload:
+            raise GameError("请明确选择新副本的规则。")
+        options = Options.parse(payload.get("options", original["options"]))
+        game = Game.replay(options, current[:step], {"format": "fork", "parentId": game_id})
+        return library.create(game.snapshot(), original["title"][:76] + " 副本")
+    if action not in ("open", "move", "undo", "reply", "hint"):
+        raise GameError("未知棋谱库操作。")
+    record = library.get(game_id)
+    if action == "open":
+        return record
+    if type(payload.get("revision")) is not int or payload["revision"] != record["revision"]:
+        raise Conflict("另一窗口已保存更新。请载入最新版或另存当前局面。")
+    snapshot = apply_action(read_record(record), action, payload)
+    if action == "hint":
+        return {**record, "hint": snapshot["hint"], "explanation": snapshot["explanation"]}
+    return library.update(game_id, record["revision"], snapshot)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -82,6 +129,11 @@ class Handler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         if path == "/health":
             self.send_json(200, {"status": "ok", "version": __version__})
+        elif path == "/api/library" and getattr(self.server, "library", None):
+            try:
+                self.send_json(200, {"games": self.server.library.list()})
+            except sqlite3.Error:
+                self.send_json(503, {"error": "棋谱库暂时无法读取。"})
         elif path in STATIC:
             name, content_type = STATIC[path]
             self.send_data(200, content_type, files("gobang_studio").joinpath("web", name).read_bytes())
@@ -91,7 +143,9 @@ class Handler(BaseHTTPRequestHandler):
     do_HEAD = do_GET
 
     def do_POST(self):
-        if urlsplit(self.path).path != "/api/game":
+        path = urlsplit(self.path).path
+        library = getattr(self.server, "library", None)
+        if path != "/api/game" and not (path == "/api/library" and library):
             self.send_json(404, {"error": "请求的地址不存在。"})
             return
         if self.headers.get_content_type() != "application/json":
@@ -107,7 +161,13 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             payload = json.loads(self.rfile.read(length))
-            result = dispatch(payload)
+            result = dispatch_library(library, payload) if path == "/api/library" else dispatch(payload)
+        except Conflict as error:
+            self.send_json(409, {"error": str(error)})
+        except Missing as error:
+            self.send_json(404, {"error": str(error)})
+        except sqlite3.Error:
+            self.send_json(503, {"error": "棋谱库暂时无法保存，请重试。"})
         except GameError as error:
             self.send_json(422, {"error": str(error)})
         except (ValueError, RecursionError):
@@ -116,13 +176,33 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(200, result)
 
 
-def main():
+def default_data():
+    if os.name == "nt":
+        return Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "GobangStudio" / "games.sqlite3"
+    folder = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")
+    return folder / "gobang-studio" / "games.sqlite3"
+
+
+def main(*, desktop=False):
     parser = argparse.ArgumentParser(description="启动 Gobang Studio 本地服务")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--data", type=Path, default=None, help="本机棋谱库文件")
+    parser.add_argument("--browser", action=argparse.BooleanOptionalAction, default=desktop)
     args = parser.parse_args()
-    with ThreadingHTTPServer((args.host, args.port), Handler) as server:
-        print(f"Gobang Studio {__version__} · http://{args.host}:{server.server_port}", flush=True)
+    library = Library(args.data or default_data())
+    try:
+        server = ThreadingHTTPServer((args.host, args.port), Handler)
+    except OSError:
+        if not desktop or args.port != 8765:
+            raise
+        server = ThreadingHTTPServer((args.host, 0), Handler)
+    with server:
+        server.library = library
+        url = f"http://{args.host}:{server.server_port}"
+        print(f"Gobang Studio {__version__} · {url}", flush=True)
+        if args.browser:
+            webbrowser.open(url)
         try:
             server.serve_forever()
         except KeyboardInterrupt:

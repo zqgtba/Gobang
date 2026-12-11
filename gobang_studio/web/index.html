@@ -7,6 +7,7 @@
   <title>Gobang Studio · 五子棋工作台</title>
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/style.css">
+  <script src="/storage.js" defer></script>
   <script src="/app.js" defer></script>
 </head>
 <body>
@@ -16,59 +17,74 @@
         <img src="/icon.svg" width="37" height="37" alt="">
         <div><strong>Gobang Studio</strong><span>五子棋工作台</span></div>
       </div>
-      <div class="top-actions">
-        <button id="open-file" class="secondary">导入棋谱</button>
-        <input id="record-file" type="file" accept=".json,.txt,application/json,text/plain" hidden>
-        <button id="save-file" class="secondary">导出棋谱</button>
-        <button id="new-game" class="primary">新建对局</button>
-      </div>
+      <nav class="top-actions" aria-label="工作台">
+        <button id="show-opening" class="secondary">开局</button>
+        <button id="show-game" class="secondary">对弈</button>
+        <button id="show-library" class="secondary">棋谱库</button>
+      </nav>
     </div>
   </header>
-  <main class="workspace">
-    <section class="panel game-panel" aria-labelledby="game-heading">
-      <div class="section-heading">
-        <div><h1 id="game-heading">对局棋盘</h1><p id="game-settings">人机对战 · 标准难度 · 自由五子棋</p></div>
-        <div class="state"><span id="turn-dot" class="turn-stone black"></span><span id="game-status" role="status">黑方落子</span></div>
-      </div>
-      <div class="board-frame">
-        <div class="horizontal-axis" aria-hidden="true"></div>
-        <div class="vertical-axis" aria-hidden="true"></div>
-        <div id="board" class="board" role="group" aria-label="15 行 15 列五子棋棋盘"></div>
-      </div>
-      <div class="board-toolbar">
-        <div class="board-actions">
-          <button id="undo" class="secondary">悔棋</button>
-          <button id="hint" class="secondary">落子提示</button>
-          <button id="reply" class="secondary" hidden>电脑落子</button>
-        </div>
-        <label class="toggle"><input id="show-numbers" type="checkbox"> 显示手数</label>
-      </div>
-      <p id="notice" class="notice" aria-live="polite"></p>
+
+  <section id="feedback" class="feedback" aria-label="保存与恢复" hidden>
+    <p id="notice" role="status"></p>
+    <div class="top-actions">
+      <button id="retry" class="secondary" hidden>重试连接</button>
+      <button id="load-latest" class="secondary" hidden>载入最新棋局</button>
+      <button id="save-copy" class="secondary" hidden>另存当前局面</button>
+    </div>
+  </section>
+
+  <main>
+    <section id="opening-view" class="single-view panel" aria-labelledby="opening-heading">
+      <h1 id="opening-heading" tabindex="-1">开一局五子棋</h1>
+      <form id="config">
+        <label class="select-label">棋谱名称（选填）
+          <input name="title" maxlength="80" placeholder="例如：周末练习">
+        </label>
+        <label class="select-label">对战模式
+          <select name="mode"><option value="cpu">人机对战</option><option value="local">本地双人</option></select>
+        </label>
+        <label class="select-label" id="human-field">执子
+          <select name="human"><option value="1">黑方先手</option><option value="2">白方后手</option></select>
+        </label>
+        <label class="select-label" id="level-field">电脑难度
+          <select name="level"><option value="easy">入门</option><option value="medium" selected>标准</option><option value="hard">进阶</option></select>
+        </label>
+        <label class="select-label">胜负规则
+          <select name="rule"><option value="freestyle">自由五子棋</option><option value="exact5">恰好五连</option><option value="black_forbidden">黑方禁手</option></select>
+        </label>
+        <p id="rule-help" class="field-help"></p>
+        <button id="start-game" type="submit" class="primary apply">开始对局</button>
+      </form>
     </section>
 
-    <aside class="sidebar" aria-label="对局设置与复盘">
-      <section class="panel config-panel" aria-labelledby="config-heading">
-        <div class="section-heading"><h2 id="config-heading">对局设置</h2></div>
-        <form id="config">
-          <fieldset>
-            <legend>对战模式</legend>
-            <div class="segmented">
-              <label><input type="radio" name="mode" value="cpu" checked><span>人机对战</span></label>
-              <label><input type="radio" name="mode" value="local"><span>本地双人</span></label>
-            </div>
-          </fieldset>
-          <label class="select-label">电脑难度
-            <select name="level"><option value="easy">入门</option><option value="medium" selected>标准</option><option value="hard">进阶</option></select>
-          </label>
-          <label class="select-label">胜负规则
-            <select name="rule"><option value="freestyle">自由五子棋</option><option value="exact5">恰好五连</option></select>
-          </label>
-          <p id="rule-help" class="field-help">任一方向连成五子或更多即获胜。</p>
-          <button type="submit" class="secondary apply">用此设置开局</button>
-        </form>
+    <div id="game-view" class="workspace" hidden>
+      <section class="panel game-panel" aria-labelledby="game-heading">
+        <div class="section-heading">
+          <div><h1 id="game-heading" tabindex="-1">对局棋盘</h1><p id="game-settings"></p></div>
+          <div class="state"><span id="turn-dot" class="turn-stone" aria-hidden="true"></span><span id="game-status" role="status"></span></div>
+        </div>
+        <div class="game-meta">
+          <span id="save-status" role="status"></span>
+          <label class="toggle"><input id="zoom-board" type="checkbox"> 放大棋盘</label>
+        </div>
+        <div class="board-scroll">
+          <div class="board-frame">
+            <div class="horizontal-axis" aria-hidden="true"></div>
+            <div class="vertical-axis" aria-hidden="true"></div>
+            <div id="board" class="board" role="group" aria-label="15 行 15 列棋盘，方向键移动，回车或空格落子"></div>
+          </div>
+        </div>
+        <div class="board-toolbar">
+          <div class="board-actions">
+            <button id="undo" class="secondary">悔棋</button>
+            <button id="hint" class="secondary">落子提示</button>
+            <button id="reply" class="secondary" hidden>电脑落子</button>
+          </div>
+          <label class="toggle"><input id="show-numbers" type="checkbox"> 显示手数</label>
+        </div>
       </section>
-
-      <section class="panel history-panel" aria-labelledby="history-heading">
+      <aside class="panel history-panel" aria-labelledby="history-heading">
         <div class="section-heading"><h2 id="history-heading">落子记录</h2><span class="count" id="move-count">0 手</span></div>
         <div class="history-body">
           <p class="empty" id="history-empty">落子后，棋谱会出现在这里。</p>
@@ -79,21 +95,33 @@
           <button id="previous" class="secondary" aria-label="上一手">‹</button>
           <span id="replay-position">0 / 0</span>
           <button id="next" class="secondary" aria-label="下一手">›</button>
-          <button id="last" class="secondary" aria-label="返回最新局面">»</button>
+          <button id="last" class="secondary" aria-label="跳到最后一手">»</button>
         </div>
-        <button id="autoplay" class="secondary autoplay" aria-pressed="false">播放棋谱</button>
-      </section>
-    </aside>
-  </main>
-  <dialog id="restart-dialog">
-    <form method="dialog">
-      <h2>开始新对局？</h2>
-      <p>当前棋盘会重置。可以先导出棋谱，再开始新对局。</p>
-      <div class="dialog-actions">
-        <button class="secondary" value="cancel" autofocus>取消</button>
-        <button class="primary" value="restart">开始新对局</button>
+        <button id="autoplay" class="secondary autoplay">播放棋谱</button>
+        <button id="return-live" class="primary autoplay" hidden>返回实战</button>
+        <form id="fork-form" hidden>
+          <label class="select-label" id="fork-rule-field">副本规则
+            <select name="rule" required>
+              <option value="">请选择规则</option>
+              <option value="freestyle">自由五子棋</option><option value="exact5">恰好五连</option><option value="black_forbidden">黑方禁手</option>
+            </select>
+          </label>
+          <button id="fork" type="submit" class="secondary autoplay">从此手派生对局</button>
+        </form>
+        <button id="save-file" class="secondary autoplay">导出当前棋谱</button>
+      </aside>
+    </div>
+
+    <section id="library-view" class="single-view panel" aria-labelledby="library-heading" hidden>
+      <div class="section-heading">
+        <h1 id="library-heading" tabindex="-1">棋谱库</h1>
+        <button id="open-file" class="primary">导入棋谱</button>
+        <input id="record-file" type="file" accept=".json,.txt,application/json,text/plain" hidden>
       </div>
-    </form>
-  </dialog>
+      <button id="migrate" class="secondary" hidden>找回 2.0 浏览器存档</button>
+      <p id="library-empty" class="empty">棋谱库为空。</p>
+      <ul id="library-list"></ul>
+    </section>
+  </main>
 </body>
 </html>

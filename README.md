@@ -1,39 +1,42 @@
 # Gobang Studio
 
-Gobang Studio 是一款离线五子棋工作台。支持本地双人、人机对战、落子提示、悔棋、逐手与自动复盘，以及棋谱导入和导出。浏览器会自动保存当前对局。
+Gobang Studio 是一个离线五子棋工作台。支持本地双人、三档电脑对手、黑白执子选择、悔棋、逐手和自动复盘，以及跨对局的棋谱库。
 
-## 快速开始
+## Windows x64 候选包
 
-需要 Python 3.10 或更高版本，以及支持 JavaScript 的现代浏览器。运行时只使用 Python 标准库。
+解压候选 ZIP，双击 **GobangStudio.exe**。程序启动本机服务并打开默认浏览器。对弈期间保留程序窗口，关闭窗口可以退出。它使用系统浏览器，运行时自带 Python，无需连外网。候选可执行文件采用未签名分发，正式分发前需要评估 Windows 信任提示和安装体验。
+
+棋谱默认保存在 `%LOCALAPPDATA%\GobangStudio\games.sqlite3`，更新程序或换浏览器不会清空这个文件。备份前退出所有 Gobang Studio 实例，或者在游戏中导出单局 JSON。
+
+## 从源码运行 Web 版
+
+使用 Python 3.10 或更新版本。运行时只使用标准库。
 
 ```sh
-python3 -m gobang_studio
+python3 -m gobang_studio --browser
 ```
 
-在浏览器打开 <http://127.0.0.1:8765>。Windows 可将 `python3` 替换为 `py -3`。端口被占用时，可通过 `--port 8766` 指定端口。棋盘支持方向键移动焦点，按 Enter 或空格落子。
+启动后访问 `http://127.0.0.1:8765`。用 `--data PATH` 指定棋谱库，用 `--port PORT` 指定本地端口。Chrome、Edge 等现代浏览器可在启动后离线对弈。候选服务面向单机使用，默认监听回环地址。棋谱库由启动程序的系统用户持有。
 
-- **规则**　自由五子棋允许五连或长连获胜。恰好五连模式要求任一方向正好五子，长连仍可落子。
-- **电脑难度**　三个档位均优先处理立即获胜和紧急封堵。入门偏向直接进攻，标准按攻防棋形评分，进阶在候选位置中限时搜索对手应手。
-- **悔棋和复盘**　双人模式撤回一手。人机模式通常撤回一轮，若人类最后一手直接获胜则只撤回该手。复盘浏览历史位置，回到最新局面即可继续落子。
-- **棋谱迁移**　支持新版 JSON 和旧版 WinForms TXT。导入旧档时迁移对战模式和落子顺序，按自由五子棋重新判定结果。旧版禁手判罚和背景图属于 WinForms 版本。
+## 玩法与迁移
 
-原 C# WinForms 解决方案保存在 [Gobang/Gobang.sln](Gobang/Gobang.sln)，可在支持 .NET Framework 4.6.1 的 Visual Studio 中打开。
+- **自由规则**　双方五连或长连均胜。
+- **恰好五连**　双方需要恰好五连，长连仍是有效落子。
+- **黑方禁手**　白方五连或长连获胜。黑方按长连判负、恰好五连获胜、四四或三三判负的顺序判断。同一副四的两个胜点只算一副四；三以能扩充为双端可成五的四来识别，扩充点排除长连、已赢和四四。此候选采用明确的本项目规则，未实现完整正式连珠开局协议及递归假活三。
+- **复盘**　逐手或自动播放；返回实战可以继续当前局面。从复盘派生会建立独立记录。
+- **旧档**　WinForms TXT 的原结果和步序按只读档案保存，原规则标为未知。若要继续，请派生副本并选定规则。2.0 JSON 可直接导入；同源浏览器旧存档可在棋谱库点击找回。文件读取或校验失败会保留当前局面。
+- **并发恢复**　两个窗口可开不同棋局。编辑同一局时，后到的过期写入会提示载入最新或另存当前缓存。短时断连时可查看、复盘和导出当前标签页缓存，连接恢复后继续落子。
 
-## 开发和验证
-
-`gobang_studio/game.py` 负责规则和棋谱校验，`ai.py` 负责电脑择子，`server.py` 提供静态页面和无状态 JSON API。前端位于 `gobang_studio/web/`。对局记录保存在客户端，服务端通过重放记录校验请求和生成下一局面。
+## 开发与打包
 
 ```sh
 python3 -m unittest discover -s tests -v
+python3 -m scripts.benchmark_ai --output ai-report.json
 python3 -m scripts.build_release
 ```
 
-## 分发
+`scripts/browser_test.py` 用 Playwright 验证实际包。依赖和 Windows 打包步骤见 [CI](.github/workflows/studio.yml)。Windows 上运行 `python -m scripts.build_windows` 生成便携 ZIP 和独立 SHA-256 校验文件；解压后从 `GobangStudio` 目录启动。
 
-构建生成 `dist/gobang-studio-2.0.0.pyz` 和对应的 `.sha256` 校验文件。两者可作为版本发布附件。用户下载后可直接运行：
+规则与对局状态位于 `gobang_studio/game.py`，电脑择子位于 `ai.py`，SQLite 修订控制位于 `library.py`。前端只负责显示和发起操作。旧 WinForms 项目仍位于 [Gobang/Gobang.sln](Gobang/Gobang.sln)。
 
-```sh
-python3 gobang-studio-2.0.0.pyz
-```
-
-在下载目录用 `sha256sum -c gobang-studio-2.0.0.pyz.sha256` 验证文件。软件默认只监听本机接口，适用于个人本地使用。浏览器自动保存受当前浏览器配置和站点地址约束，跨设备使用时请导出棋谱。
+[功能对照与回归样例](docs/compatibility.md)

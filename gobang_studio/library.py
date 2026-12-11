@@ -1,0 +1,93 @@
+"""SQLite-backed game library with optimistic concurrency."""
+from contextlib import closing, contextmanager
+from datetime import datetime, timezone
+import hashlib
+import json
+from pathlib import Path
+import sqlite3
+from uuid import uuid4
+
+from .game import GameError
+
+
+class Conflict(GameError):
+    """An attempt to update an older revision of a game."""
+
+
+class Missing(GameError):
+    """A game no longer available in the library."""
+
+
+def encode(snapshot):
+    return json.dumps(snapshot, ensure_ascii=False, separators=(",", ":"))
+
+
+class Library:
+    def __init__(self, path):
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self.connection() as db:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS games (
+                    id TEXT PRIMARY KEY, revision INTEGER NOT NULL, title TEXT NOT NULL,
+                    updated TEXT NOT NULL, snapshot TEXT NOT NULL, migration TEXT UNIQUE
+                )
+            """)
+
+    @contextmanager
+    def connection(self):
+        with closing(sqlite3.connect(self.path, timeout=5)) as db, db:
+            db.row_factory = sqlite3.Row
+            yield db
+
+    @staticmethod
+    def _document(row):
+        return {**json.loads(row["snapshot"]), "id": row["id"], "revision": row["revision"],
+                "title": row["title"], "updated": row["updated"]}
+
+    def list(self):
+        with self.connection() as db:
+            rows = db.execute("SELECT * FROM games ORDER BY updated DESC, id")
+            return [{key: record[key] for key in ("id", "title", "updated", "options", "reason", "winner")}
+                    | {"count": len(record["moves"])} for record in map(self._document, rows)]
+
+    def _read(self, db, game_id):
+        if not isinstance(game_id, str) or len(game_id) != 36:
+            raise Missing("找不到棋谱。")
+        row = db.execute("SELECT * FROM games WHERE id=?", (game_id,)).fetchone()
+        if row is None:
+            raise Missing("找不到棋谱。")
+        return self._document(row)
+
+    def get(self, game_id):
+        with self.connection() as db:
+            return self._read(db, game_id)
+
+    def create(self, snapshot, title=None, *, migrate=False):
+        title = title.strip() if isinstance(title, str) else ""
+        timestamp = datetime.now(timezone.utc)
+        title = title[:80] or ("旧版棋谱" if snapshot["archived"] else "对局") + " " + timestamp.astimezone().strftime("%m-%d %H:%M")
+        game_id = str(uuid4())
+        payload = encode(snapshot)
+        migration = hashlib.sha256(payload.encode()).hexdigest() if migrate else None
+        with self.connection() as db:
+            db.execute("""
+                INSERT INTO games VALUES (?, 1, ?, ?, ?, ?)
+                ON CONFLICT(migration) DO NOTHING
+            """, (game_id, title, timestamp.isoformat(), payload, migration))
+            if migration:
+                game_id = db.execute("SELECT id FROM games WHERE migration=?", (migration,)).fetchone()[0]
+            return self._read(db, game_id)
+
+    def update(self, game_id, revision, snapshot):
+        if type(revision) is not int or revision < 1:
+            raise Conflict("缺少有效的棋谱修订号。")
+        with self.connection() as db:
+            result = db.execute("""
+                UPDATE games SET revision=revision+1, updated=?, snapshot=?
+                WHERE id=? AND revision=?
+            """, (datetime.now(timezone.utc).isoformat(), encode(snapshot), game_id, revision))
+            if result.rowcount != 1:
+                raise Conflict("另一窗口已保存更新。请载入最新版或另存当前局面。")
+            return self._read(db, game_id)

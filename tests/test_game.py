@@ -94,8 +94,8 @@ class RecordTest(unittest.TestCase):
         with self.assertRaises(GameError):
             dispatch({"record": {"version": True, "moves": []}})
 
-    def test_resume_legacy_mid_cpu_turn(self):
-        record = import_legacy("0 2 1 260 260 1").snapshot()
+    def test_resume_v2_mid_cpu_turn(self):
+        record = {"version": 1, "options": {"mode": "cpu", "level": "easy"}, "moves": [[7, 7]]}
         result = dispatch({"record": record, "action": "reply"})
         self.assertEqual(len(result["moves"]), 2)
         self.assertEqual(result["turn"], BLACK)
