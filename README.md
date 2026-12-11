@@ -2,9 +2,9 @@
 
 Gobang Studio 是一个离线五子棋工作台。支持本地双人、三档电脑对手、黑白执子选择、悔棋、逐手和自动复盘，以及跨对局的棋谱库。
 
-## Windows x64 候选包
+## Windows x64 便携版
 
-解压候选 ZIP，双击 **GobangStudio.exe**。程序启动本机服务并打开默认浏览器。对弈期间保留程序窗口，关闭窗口可以退出。它使用系统浏览器，运行时自带 Python，无需连外网。候选可执行文件采用未签名分发，正式分发前需要评估 Windows 信任提示和安装体验。
+解压 Windows ZIP，双击 **GobangStudio.exe**。程序启动本机服务并打开默认浏览器。对弈期间保留程序窗口，关闭窗口可以退出。它使用系统浏览器，运行时自带 Python，无需连外网。可执行文件未签名，Windows 可能显示 SmartScreen 信任提示。
 
 棋谱默认保存在 `%LOCALAPPDATA%\GobangStudio\games.sqlite3`，更新程序或换浏览器不会清空这个文件。备份前退出所有 Gobang Studio 实例，或者在游戏中导出单局 JSON。
 
@@ -16,7 +16,7 @@ Gobang Studio 是一个离线五子棋工作台。支持本地双人、三档电
 python3 -m gobang_studio --browser
 ```
 
-启动后访问 `http://127.0.0.1:8765`。用 `--data PATH` 指定棋谱库，用 `--port PORT` 指定本地端口。Chrome、Edge 等现代浏览器可使用本地引擎离线对弈。候选服务面向单机使用，默认监听回环地址。棋谱库由启动程序的系统用户持有。
+启动后访问 `http://127.0.0.1:8765`。用 `--data PATH` 指定棋谱库，用 `--port PORT` 指定本地端口。Chrome、Edge 等现代浏览器可使用本地引擎离线对弈。本地服务面向单机使用，默认监听回环地址。棋谱库由启动程序的系统用户持有。
 
 ## 玩法与迁移
 

@@ -1,2 +1,2 @@
 """Gobang Studio."""
-__version__ = "3.0.0rc2.dev0"
+__version__ = "2.1.0"
