@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#11191a">
+  <title>Gobang Studio · 五子棋工作台</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="top-inner">
+      <div class="brand">
+        <img src="/icon.svg" width="37" height="37" alt="">
+        <div><strong>Gobang Studio</strong><span>五子棋工作台</span></div>
+      </div>
+      <div class="top-actions">
+        <button id="open-file" class="secondary">导入棋谱</button>
+        <input id="record-file" type="file" accept=".json,.txt,application/json,text/plain" hidden>
+        <button id="save-file" class="secondary">导出棋谱</button>
+        <button id="new-game" class="primary">新建对局</button>
+      </div>
+    </div>
+  </header>
+  <main class="workspace">
+    <section class="panel game-panel" aria-labelledby="game-heading">
+      <div class="section-heading">
+        <div><h1 id="game-heading">对局棋盘</h1><p id="game-settings">人机对战 · 标准难度 · 自由五子棋</p></div>
+        <div class="state"><span id="turn-dot" class="turn-stone black"></span><span id="game-status" role="status">黑方落子</span></div>
+      </div>
+      <div class="board-frame">
+        <div class="horizontal-axis" aria-hidden="true"></div>
+        <div class="vertical-axis" aria-hidden="true"></div>
+        <div id="board" class="board" role="group" aria-label="15 行 15 列五子棋棋盘"></div>
+      </div>
+      <div class="board-toolbar">
+        <div class="board-actions">
+          <button id="undo" class="secondary">悔棋</button>
+          <button id="hint" class="secondary">落子提示</button>
+          <button id="reply" class="secondary" hidden>电脑落子</button>
+        </div>
+        <label class="toggle"><input id="show-numbers" type="checkbox"> 显示手数</label>
+      </div>
+      <p id="notice" class="notice" aria-live="polite"></p>
+    </section>
+
+    <aside class="sidebar" aria-label="对局设置与复盘">
+      <section class="panel config-panel" aria-labelledby="config-heading">
+        <div class="section-heading"><h2 id="config-heading">对局设置</h2></div>
+        <form id="config">
+          <fieldset>
+            <legend>对战模式</legend>
+            <div class="segmented">
+              <label><input type="radio" name="mode" value="cpu" checked><span>人机对战</span></label>
+              <label><input type="radio" name="mode" value="local"><span>本地双人</span></label>
+            </div>
+          </fieldset>
+          <label class="select-label">电脑难度
+            <select name="level"><option value="easy">入门</option><option value="medium" selected>标准</option><option value="hard">进阶</option></select>
+          </label>
+          <label class="select-label">胜负规则
+            <select name="rule"><option value="freestyle">自由五子棋</option><option value="exact5">恰好五连</option></select>
+          </label>
+          <p id="rule-help" class="field-help">任一方向连成五子或更多即获胜。</p>
+          <button type="submit" class="secondary apply">用此设置开局</button>
+        </form>
+      </section>
+
+      <section class="panel history-panel" aria-labelledby="history-heading">
+        <div class="section-heading"><h2 id="history-heading">落子记录</h2><span class="count" id="move-count">0 手</span></div>
+        <div class="history-body">
+          <p class="empty" id="history-empty">落子后，棋谱会出现在这里。</p>
+          <ol id="move-list" class="move-list"></ol>
+        </div>
+        <div class="replay">
+          <button id="first" class="secondary" aria-label="复盘到开局">«</button>
+          <button id="previous" class="secondary" aria-label="上一手">‹</button>
+          <span id="replay-position">0 / 0</span>
+          <button id="next" class="secondary" aria-label="下一手">›</button>
+          <button id="last" class="secondary" aria-label="返回最新局面">»</button>
+        </div>
+        <button id="autoplay" class="secondary autoplay" aria-pressed="false">播放棋谱</button>
+      </section>
+    </aside>
+  </main>
+  <dialog id="restart-dialog">
+    <form method="dialog">
+      <h2>开始新对局？</h2>
+      <p>当前棋盘会重置。可以先导出棋谱，再开始新对局。</p>
+      <div class="dialog-actions">
+        <button class="secondary" value="cancel" autofocus>取消</button>
+        <button class="primary" value="restart">开始新对局</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>

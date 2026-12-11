@@ -1,0 +1,35 @@
+name: Gobang Studio
+
+on:
+  push:
+    branches: ['refactor/**']
+  pull_request:
+    paths:
+      - 'gobang_studio/**'
+      - 'scripts/**'
+      - 'tests/**'
+      - '.github/workflows/studio.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ['3.10', '3.12']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m unittest discover -s tests -v
+      - run: python -m scripts.build_release
+      - run: (cd dist && sha256sum -c *.sha256)
+      - run: python dist/*.pyz --help
+      - uses: actions/upload-artifact@v4
+        if: matrix.python == '3.12'
+        with:
+          name: gobang-studio-release
+          path: dist/*
