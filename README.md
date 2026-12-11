@@ -30,10 +30,10 @@ python3 -m scripts.build_release
 
 ## 分发
 
-构建生成 `dist/gobang-studio-1.0.0.pyz` 和对应的 `.sha256` 校验文件。两者可作为版本发布附件。用户下载后可直接运行：
+构建生成 `dist/gobang-studio-2.0.0.pyz` 和对应的 `.sha256` 校验文件。两者可作为版本发布附件。用户下载后可直接运行：
 
 ```sh
-python3 gobang-studio-1.0.0.pyz
+python3 gobang-studio-2.0.0.pyz
 ```
 
-在下载目录用 `sha256sum -c gobang-studio-1.0.0.pyz.sha256` 验证文件。软件默认只监听本机接口，适用于个人本地使用。浏览器自动保存受当前浏览器配置和站点地址约束，跨设备使用时请导出棋谱。
+在下载目录用 `sha256sum -c gobang-studio-2.0.0.pyz.sha256` 验证文件。软件默认只监听本机接口，适用于个人本地使用。浏览器自动保存受当前浏览器配置和站点地址约束，跨设备使用时请导出棋谱。
