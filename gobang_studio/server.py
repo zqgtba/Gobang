@@ -125,7 +125,19 @@ class Handler(BaseHTTPRequestHandler):
     def send_json(self, code, payload):
         self.send_data(code, "application/json", json.dumps(payload, ensure_ascii=False).encode("utf-8"))
 
+    def local_host_allowed(self):
+        if self.server.server_address[0] not in ("127.0.0.1", "::1"):
+            return True
+        try:
+            host = urlsplit("//" + self.headers.get("Host", "")).hostname
+        except ValueError:
+            return False
+        return host in ("127.0.0.1", "localhost", "::1")
+
     def do_GET(self):
+        if not self.local_host_allowed():
+            self.send_json(403, {"error": "此实例仅接受本机地址。"})
+            return
         path = urlsplit(self.path).path
         if path == "/health":
             self.send_json(200, {"status": "ok", "version": __version__})
@@ -143,6 +155,9 @@ class Handler(BaseHTTPRequestHandler):
     do_HEAD = do_GET
 
     def do_POST(self):
+        if not self.local_host_allowed():
+            self.send_json(403, {"error": "此实例仅接受本机地址。"})
+            return
         path = urlsplit(self.path).path
         library = getattr(self.server, "library", None)
         if path != "/api/game" and not (path == "/api/library" and library):

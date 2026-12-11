@@ -52,3 +52,10 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(self.request("/api/game", [])[0], 422)
         self.assertEqual(self.request("/api/game", {"action": "move", "point": [15, 6]})[0], 422)
         self.assertEqual(self.request("/api/game", {"record": " " * 32768})[0], 413)
+
+    def test_loopback_rejects_unrelated_host_header(self):
+        request = Request(self.url + "/health", headers={"Host": "other.example"})
+        with self.assertRaises(HTTPError) as error:
+            urlopen(request, timeout=5)
+        self.assertEqual(error.exception.code, 403)
+        error.exception.close()

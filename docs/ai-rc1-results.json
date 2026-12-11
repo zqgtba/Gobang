@@ -1,0 +1,358 @@
+{
+  "machine": "x86_64",
+  "python": "3.12.14",
+  "max_plies": 50,
+  "summary": {
+    "easy": {
+      "puzzles_passed": 8,
+      "puzzles_total": 8,
+      "wins": 0,
+      "losses": 7,
+      "draws": 0,
+      "cutoffs": 1,
+      "moves_timed": 107,
+      "p50_ms": 4.761,
+      "p95_ms": 11.108,
+      "completed_depths": {
+        "0": 24,
+        "1": 83
+      }
+    },
+    "medium": {
+      "puzzles_passed": 8,
+      "puzzles_total": 8,
+      "wins": 6,
+      "losses": 2,
+      "draws": 0,
+      "cutoffs": 0,
+      "moves_timed": 110,
+      "p50_ms": 43.246,
+      "p95_ms": 121.279,
+      "completed_depths": {
+        "0": 35,
+        "1": 1,
+        "2": 6,
+        "3": 68
+      }
+    },
+    "hard": {
+      "puzzles_passed": 8,
+      "puzzles_total": 8,
+      "wins": 5,
+      "losses": 2,
+      "draws": 0,
+      "cutoffs": 1,
+      "moves_timed": 118,
+      "p50_ms": 420.725,
+      "p95_ms": 422.169,
+      "completed_depths": {
+        "0": 42,
+        "2": 1,
+        "3": 7,
+        "4": 47,
+        "5": 20,
+        "6": 1
+      }
+    }
+  },
+  "puzzles": {
+    "easy": {
+      "中盘立即取胜": {
+        "point": [
+          7,
+          9
+        ],
+        "passed": true
+      },
+      "边缘唯一封堵": {
+        "point": [
+          1,
+          4
+        ],
+        "passed": true
+      },
+      "角落斜线直接取胜": {
+        "point": [
+          4,
+          10
+        ],
+        "passed": true
+      },
+      "白方长连直接取胜": {
+        "point": [
+          6,
+          2
+        ],
+        "passed": true
+      },
+      "双四制造双威胁": {
+        "point": [
+          7,
+          7
+        ],
+        "passed": true
+      },
+      "避免黑方三三禁手": {
+        "point": [
+          5,
+          6
+        ],
+        "passed": true
+      },
+      "避免黑方长连禁手": {
+        "point": [
+          7,
+          6
+        ],
+        "passed": true
+      },
+      "恰好五连有唯一胜点": {
+        "point": [
+          7,
+          9
+        ],
+        "passed": true
+      }
+    },
+    "medium": {
+      "中盘立即取胜": {
+        "point": [
+          7,
+          9
+        ],
+        "passed": true
+      },
+      "边缘唯一封堵": {
+        "point": [
+          1,
+          4
+        ],
+        "passed": true
+      },
+      "角落斜线直接取胜": {
+        "point": [
+          4,
+          10
+        ],
+        "passed": true
+      },
+      "白方长连直接取胜": {
+        "point": [
+          6,
+          2
+        ],
+        "passed": true
+      },
+      "双四制造双威胁": {
+        "point": [
+          7,
+          7
+        ],
+        "passed": true
+      },
+      "避免黑方三三禁手": {
+        "point": [
+          12,
+          3
+        ],
+        "passed": true
+      },
+      "避免黑方长连禁手": {
+        "point": [
+          12,
+          5
+        ],
+        "passed": true
+      },
+      "恰好五连有唯一胜点": {
+        "point": [
+          7,
+          9
+        ],
+        "passed": true
+      }
+    },
+    "hard": {
+      "中盘立即取胜": {
+        "point": [
+          7,
+          9
+        ],
+        "passed": true
+      },
+      "边缘唯一封堵": {
+        "point": [
+          1,
+          4
+        ],
+        "passed": true
+      },
+      "角落斜线直接取胜": {
+        "point": [
+          4,
+          10
+        ],
+        "passed": true
+      },
+      "白方长连直接取胜": {
+        "point": [
+          6,
+          2
+        ],
+        "passed": true
+      },
+      "双四制造双威胁": {
+        "point": [
+          7,
+          7
+        ],
+        "passed": true
+      },
+      "避免黑方三三禁手": {
+        "point": [
+          12,
+          3
+        ],
+        "passed": true
+      },
+      "避免黑方长连禁手": {
+        "point": [
+          12,
+          5
+        ],
+        "passed": true
+      },
+      "恰好五连有唯一胜点": {
+        "point": [
+          7,
+          9
+        ],
+        "passed": true
+      }
+    }
+  },
+  "matches": [
+    {
+      "opening": 1,
+      "black": "easy",
+      "white": "medium",
+      "winner": "medium",
+      "plies": 40,
+      "result": "five"
+    },
+    {
+      "opening": 1,
+      "black": "medium",
+      "white": "easy",
+      "winner": "medium",
+      "plies": 11,
+      "result": "five"
+    },
+    {
+      "opening": 2,
+      "black": "easy",
+      "white": "medium",
+      "winner": "medium",
+      "plies": 32,
+      "result": "five"
+    },
+    {
+      "opening": 2,
+      "black": "medium",
+      "white": "easy",
+      "winner": "medium",
+      "plies": 21,
+      "result": "five"
+    },
+    {
+      "opening": 1,
+      "black": "easy",
+      "white": "hard",
+      "winner": "hard",
+      "plies": 42,
+      "result": "five"
+    },
+    {
+      "opening": 1,
+      "black": "hard",
+      "white": "easy",
+      "winner": "hard",
+      "plies": 11,
+      "result": "five"
+    },
+    {
+      "opening": 2,
+      "black": "easy",
+      "white": "hard",
+      "winner": "hard",
+      "plies": 18,
+      "result": "five"
+    },
+    {
+      "opening": 2,
+      "black": "hard",
+      "white": "easy",
+      "winner": null,
+      "plies": 50,
+      "result": "cutoff"
+    },
+    {
+      "opening": 1,
+      "black": "medium",
+      "white": "hard",
+      "winner": "medium",
+      "plies": 31,
+      "result": "five"
+    },
+    {
+      "opening": 1,
+      "black": "hard",
+      "white": "medium",
+      "winner": "medium",
+      "plies": 30,
+      "result": "five"
+    },
+    {
+      "opening": 2,
+      "black": "medium",
+      "white": "hard",
+      "winner": "hard",
+      "plies": 42,
+      "result": "five"
+    },
+    {
+      "opening": 2,
+      "black": "hard",
+      "white": "medium",
+      "winner": "hard",
+      "plies": 19,
+      "result": "five"
+    }
+  ],
+  "v2_comparison": [
+    {
+      "opening": 1,
+      "candidate_color": 1,
+      "result": "candidate",
+      "plies": 41
+    },
+    {
+      "opening": 1,
+      "candidate_color": 2,
+      "result": "candidate",
+      "plies": 40
+    },
+    {
+      "opening": 2,
+      "candidate_color": 1,
+      "result": "candidate",
+      "plies": 21
+    },
+    {
+      "opening": 2,
+      "candidate_color": 2,
+      "result": "candidate",
+      "plies": 40
+    }
+  ]
+}

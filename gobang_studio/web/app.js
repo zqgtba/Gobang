@@ -184,7 +184,10 @@ async function transact(work) {
     state.offline = false;
   } catch (error) {
     if (error.status === 409) state.conflict = true;
-    if (!(error instanceof ApiError) || error.status === 503) {
+    if (error.status === 404 && state.game) {
+      state.offline = true;
+      feedback("棋谱库中找不到该对局。可以导出当前窗口的缓存，再导入为新棋局。", true);
+    } else if (!(error instanceof ApiError) || error.status === 503) {
       state.offline = true;
       feedback("服务暂不可用，已保留当前棋局。重新连接后可继续。", true);
     } else {

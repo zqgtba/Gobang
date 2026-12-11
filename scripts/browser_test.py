@@ -21,12 +21,18 @@ def packaged_server(package):
     with TemporaryDirectory(prefix="gobang-package-test-") as temporary:
         folder = Path(temporary)
         entry = [sys.executable, str(package)] if package.suffix == ".pyz" else [str(package)]
+        child_env = {**os.environ, "PYTHONUTF8": "1"}
+        if os.name == "nt" and package.suffix == ".exe":
+            system = Path(os.environ["SystemRoot"])
+            child_env["PATH"] = os.pathsep.join((str(system / "System32"), str(system)))
+            child_env.pop("PYTHONHOME", None)
+            child_env.pop("PYTHONPATH", None)
         log_path = folder / "server.log"
         with log_path.open("wb") as log:
             process = subprocess.Popen(
                 [*entry, "--no-browser", "--port", "0", "--data", str(folder / "games.sqlite3")],
                 cwd=folder, stdout=log, stderr=subprocess.STDOUT,
-                env={**os.environ, "PYTHONUTF8": "1"},
+                env=child_env,
             )
             try:
                 for _ in range(160):

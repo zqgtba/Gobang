@@ -17,6 +17,7 @@ jobs:
   tests:
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
         python: ['3.10', '3.12']
     steps:
@@ -30,8 +31,7 @@ jobs:
       - if: matrix.python == '3.12'
         run: |
           python -m pip install playwright==1.56.0
-          python -m playwright install --with-deps chromium
-          python scripts/browser_test.py dist/*.pyz
+          python scripts/browser_test.py dist/*.pyz --channel chrome
       - uses: actions/upload-artifact@v4
         if: matrix.python == '3.12'
         with:
@@ -46,9 +46,28 @@ jobs:
         with:
           python-version: '3.12'
           architecture: x64
-      - run: python -m pip install pyinstaller==6.17.0 playwright==1.56.0
+      - run: python -m pip install pyinstaller==6.17.0
       - run: python -m unittest discover -s tests -v
       - run: python -m scripts.build_windows
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gobang-windows-x64-candidate
+          path: dist/*.zip*
+
+  windows-verify:
+    runs-on: windows-2022
+    needs: windows-package
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - run: python -m pip install playwright==1.56.0
+      - uses: actions/download-artifact@v4
+        with:
+          name: gobang-windows-x64-candidate
+          path: dist
       - name: Extract and test portable distribution
         shell: pwsh
         run: |
@@ -58,7 +77,3 @@ jobs:
           $target = Join-Path $env:RUNNER_TEMP 'Gobang package test'
           Expand-Archive -Path $zip.FullName -DestinationPath $target
           python scripts/browser_test.py (Join-Path $target 'GobangStudio/GobangStudio.exe') --channel msedge
-      - uses: actions/upload-artifact@v4
-        with:
-          name: gobang-windows-x64-candidate
-          path: dist/*.zip*
