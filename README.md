@@ -107,4 +107,4 @@ python3 scripts/browser_test.py dist/gobang-studio-2.1.0.pyz --channel chrome
 
 2.1.0 正式版的 Windows 包在独立 Windows runner 上重新下载，经 SHA-256 校验后解压并启动，完成了对弈、复盘和导出测试。百炼用模拟接口验证，正式调用需使用自己的 Key 和可访问的百炼网关。 [正式版 CI](https://github.com/zqgtba/Gobang/actions/runs/48858156927) · [RC1 验收与棋力基准](docs/validation.md)
 
-原主分支的完整快照保存在 [backup/main-before-2.1.0-2026-12-12](https://github.com/zqgtba/Gobang/tree/backup/main-before-2.1.0-2026-12-12)。
+原主分支的完整快照保存在 [backup/main-before-1.0](https://github.com/zqgtba/Gobang/tree/backup/main-before-1.0)。
