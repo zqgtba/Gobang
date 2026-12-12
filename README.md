@@ -1,49 +1,110 @@
-# Gobang Studio
+# Gobang Studio 五子棋工作台
 
-Gobang Studio 是一个离线五子棋工作台。支持本地双人、三档电脑对手、黑白执子选择、悔棋、逐手和自动复盘，以及跨对局的棋谱库。
+在浏览器里下五子棋。可以本地双人对弈、挑战三档电脑对手，或把一局保存下来逐手复盘。默认使用本地引擎，离线即可玩。需要时可切换到阿里云百炼对手。
 
-## Windows x64 便携版
+[当前正式版 2.1.0](https://github.com/zqgtba/Gobang/releases/tag/v2.1.0) · [下载与启动](#下载与启动) · [对局演示](#一局怎么下) · [棋谱库](#棋谱库与旧档迁移)
 
-解压 Windows ZIP，双击 **GobangStudio.exe**。程序启动本机服务并打开默认浏览器。对弈期间保留程序窗口，关闭窗口可以退出。它使用系统浏览器，运行时自带 Python，无需连外网。可执行文件未签名，Windows 可能显示 SmartScreen 信任提示。
+![桌面人机对局，左侧是显示手数的 15 路棋盘，右侧是落子记录与复盘操作](docs/media/desktop-match.webp)
 
-棋谱默认保存在 `%LOCALAPPDATA%\GobangStudio\games.sqlite3`，更新程序或换浏览器不会清空这个文件。备份前退出所有 Gobang Studio 实例，或者在游戏中导出单局 JSON。
+## 下载与启动
 
-## 从源码运行 Web 版
-
-使用 Python 3.10 或更新版本。运行时只使用标准库。
+| 版本 | 适合谁 | 怎么启动 |
+| --- | --- | --- |
+| [Windows x64 便携包](https://github.com/zqgtba/Gobang/releases/download/v2.1.0/Gobang-Studio-2.1.0-windows-x64.zip) | 想双击开玩，电脑无需预装 Python | 解压整个 ZIP，双击 `GobangStudio.exe`。浏览器会打开棋盘，对弈时请保留程序窗口。 |
+| [Web 运行包](https://github.com/zqgtba/Gobang/releases/download/v2.1.0/gobang-studio-2.1.0.pyz) | 有 Python 3.10+，想用命令行启动 | 在下载目录运行下面的命令，然后打开终端显示的本地地址。 |
 
 ```sh
+python3 gobang-studio-2.1.0.pyz --browser
+```
+
+Windows 命令行可将 `python3` 换成 `py -3`。常用地址为 `http://127.0.0.1:8765`。如果浏览器未自动打开，请使用终端显示的地址。Web 版可用 `--port 8766` 换端口。Windows 便携包未签名，系统可能显示 SmartScreen 提示。
+
+两个下载包均有独立的 SHA-256 文件，可与本机计算的哈希对照。 [Windows 校验文件](https://github.com/zqgtba/Gobang/releases/download/v2.1.0/Gobang-Studio-2.1.0-windows-x64.zip.sha256) · [Web 校验文件](https://github.com/zqgtba/Gobang/releases/download/v2.1.0/gobang-studio-2.1.0.pyz.sha256)
+
+## 一局怎么下
+
+1. 进入「开局」，选择本地双人或人机对战。人机可执黑先手或执白后手，再选本地引擎的难度与胜负规则。
+2. 点击棋盘交叉点落子。键盘可以用方向键移动，按 Enter 或空格落子。手机上可以启用「放大棋盘」。人机对战会先显示电脑思考，再单独落子。
+3. 用「落子提示」查看建议、用「悔棋」撤回落子。「显示手数」便于对照右侧棋谱，音效可以从棋盘工具栏关闭。
+4. 点任意一手进入复盘。可逐手查看或播放棋谱，再用「返回实战」继续。想试另一种走法，可以「从此手派生对局」，原棋谱仍在棋谱库中。
+
+<details>
+<summary>展开 8 秒实录 · 玩家落子、电脑应手、提示与复盘</summary>
+
+![人机对弈短演示，显示两轮落子、落子提示、回到上一手并返回实战](docs/media/quick-demo.gif)
+
+</details>
+
+| 开局设置 | 手机复盘 |
+| --- | --- |
+| <img src="docs/media/opening.webp" width="480" alt="开局面板，可设棋谱名称、对战模式、执子、难度和规则"> | <img src="docs/media/mobile-replay.webp" width="260" alt="手机复盘界面，棋盘下方可逐手查看、返回实战或派生对局"> |
+
+所有截图和演示均取自实际运行的 2.1.0。
+
+### 胜负规则
+
+| 规则 | 怎么判胜 |
+| --- | --- |
+| 自由五子棋 | 双方在任一方向连成五子或更多即获胜。 |
+| 恰好五连 | 双方只在任一方向恰好五连时获胜。长连仍是合法落子。 |
+| 黑方禁手 | 黑方长连先判负，恰好五连优先于三三或四四。白方五连或长连均胜。这是项目自定的规则。 |
+
+黑方禁手中，同一副四的两个胜点只算一副四。三须能扩充为双端可成五的四，扩充点排除长连、已赢和四四。本项目的禁手模式覆盖这些判定。正式连珠的开局协议与递归假活三仍待支持。 [旧版功能对照与迁移样例](docs/compatibility.md)
+
+## 棋谱库与旧档迁移
+
+![棋谱库页面，显示练习棋局、已下手数、规则、状态和导入入口](docs/media/game-library.webp)
+
+每盘棋自动写入本机 SQLite。打开「棋谱库」可以继续旧局、导入文件或复盘。对弈页的「导出当前棋谱」会生成 JSON，便于备份或在另一台机器导入。两个窗口编辑同一局时，过期写入会提示载入最新版本或另存副本。
+
+| 来源 | 导入或备份方式 |
+| --- | --- |
+| 2.1.0 或 2.0 JSON 棋谱 | 在「棋谱库」选择「导入棋谱」。旧 2.0 自动存档若保存在同一浏览器、同一地址，可用「找回 2.0 浏览器存档」。 |
+| 原 WinForms TXT 棋谱 | 原始胜负和步序按只读棋谱保存，未知规则会单独标记。需要续下时，从复盘位置派生副本并选定规则。 |
+| 整个棋谱库 | 退出所有 Gobang Studio 实例后备份 `games.sqlite3`。Windows 默认位于 `%LOCALAPPDATA%\GobangStudio\`，Linux 和 macOS 默认位于 `~/.local/share/gobang-studio/`，可用 `--data PATH` 指定其他位置。 |
+
+导入失败或取消会保留当前对局。短时断连时仍可复盘、导出当前窗口的缓存，重连后继续落子。
+
+## 可选阿里云百炼对手
+
+1. 打开「百炼设置」，输入自己的 API Key，选 Key 所属地域。使用专属网关时再填工作空间 ID。
+2. 选择或输入模型 ID。建议先试 `qwen-flash`，也可用 `qwen-plus` 或账号中已开通的其他模型。
+3. 点击「测试连接」发送一次试走请求，成功后保存。开局时选择「电脑对手」中的「阿里云百炼」。
+
+<img src="docs/media/bailian-settings.webp" width="480" alt="百炼设置对话框，含空白 API Key、模型名称、地域、工作空间 ID 及测试连接按钮">
+
+本地引擎处理直接取胜与紧急封堵，百炼从本地筛出的合法候选中选点。缺少 Key、超时或返回无效坐标时，由本地引擎继续并说明原因。Key 只保留在当前页面内存，刷新后需重新填写。模型、地域和工作空间设置可以记住。 [阿里云 DashScope 配置文档](https://github.com/dashscope/dashscope-sdk-python/blob/main/docs/zh/guides/configuration.md)
+
+## 从源码运行与测试
+
+运行时使用 Python 3.10+ 标准库。开发环境默认只监听本机。
+
+```sh
+git clone https://github.com/zqgtba/Gobang.git
+cd Gobang
 python3 -m gobang_studio --browser
 ```
 
-启动后访问 `http://127.0.0.1:8765`。用 `--data PATH` 指定棋谱库，用 `--port PORT` 指定本地端口。Chrome、Edge 等现代浏览器可使用本地引擎离线对弈。本地服务面向单机使用，默认监听回环地址。棋谱库由启动程序的系统用户持有。
-
-## 玩法与迁移
-
-- **自由规则**　双方五连或长连均胜。
-- **恰好五连**　双方需要恰好五连，长连仍是有效落子。
-- **黑方禁手**　白方五连或长连获胜。黑方按长连判负、恰好五连获胜、四四或三三判负的顺序判断。同一副四的两个胜点只算一副四；三以能扩充为双端可成五的四来识别，扩充点排除长连、已赢和四四。此候选采用明确的本项目规则，未实现完整正式连珠开局协议及递归假活三。
-- **复盘**　逐手或自动播放；返回实战可以继续当前局面。从复盘派生会建立独立记录。
-- **旧档**　WinForms TXT 的原结果和步序按只读档案保存，原规则标为未知。若要继续，请派生副本并选定规则。2.0 JSON 可直接导入；同源浏览器旧存档可在棋谱库点击找回。文件读取或校验失败会保留当前局面。
-- **并发恢复**　两个窗口可开不同棋局。编辑同一局时，后到的过期写入会提示载入最新或另存当前缓存。短时断连时可查看、复盘和导出当前标签页缓存，连接恢复后继续落子。
-- **落子反馈**　玩家落子后，电脑先显示思考状态，再单独落子。棋盘工具栏可开关音效。系统启用减少动态效果时仍会标出最后一手与胜方连珠。
-
-## 可选百炼对手
-
-打开「百炼设置」，填入自己的 API Key，选择密钥所属地域。使用工作空间专属网关时填控制台中的工作空间 ID。模型名可直接输入，建议从 `qwen-flash` 开始，重视短响应的场景可以先用它验证连通性；`qwen-plus` 是可选的均衡模型。「测试连接」发送一次真实的试走请求。保存后，在开局的「电脑对手」中选择「阿里云百炼」。 [阿里云 DashScope SDK 配置](https://github.com/dashscope/dashscope-sdk-python/blob/main/docs/zh/guides/configuration.md) · [qwen-flash 模型定义](https://github.com/aliyun/alibabacloud-adbpg-dify-plugin/blob/2a7f5132b9d8430121f034dfb77b4c1a9563e6b7/adbpg_model/models/llm/qwen-flash.yaml)
-
-本地引擎处理直接取胜和紧急封堵，其余回合由百炼从本地筛出的合法候选中选点。密钥留在当前页面内存，模型、地域和工作空间设置可记住。缺少 Key、服务超时或候选之外的回复会由本地引擎接续，棋盘下方会提示原因。百炼调用需要程序所在的机器能访问密钥对应的百炼网关。
-
-## 开发与打包
-
 ```sh
 python3 -m unittest discover -s tests -v
-python3 -m scripts.benchmark_ai --output ai-report.json
 python3 -m scripts.build_release
+python3 -m scripts.benchmark_ai --output ai-report.json
 ```
 
-`scripts/browser_test.py` 用 Playwright 验证实际包。依赖和 Windows 打包步骤见 [CI](.github/workflows/studio.yml)。Windows 上运行 `python -m scripts.build_windows` 生成便携 ZIP 和独立 SHA-256 校验文件；解压后从 `GobangStudio` 目录启动。
+要用 Playwright 验证刚构建的 Web 包，可以安装 Playwright 并调用已安装的 Chrome。
 
-规则与对局状态位于 `gobang_studio/game.py`，电脑择子位于 `ai.py`，SQLite 修订控制位于 `library.py`。前端只负责显示和发起操作。旧 WinForms 项目仍位于 [Gobang/Gobang.sln](Gobang/Gobang.sln)。
+```sh
+python3 -m pip install playwright==1.56.0
+python3 scripts/browser_test.py dist/gobang-studio-2.1.0.pyz --channel chrome
+```
 
-[功能对照与回归样例](docs/compatibility.md)
+| 路径 | 内容 |
+| --- | --- |
+| [gobang_studio](gobang_studio/) | 规则、搜索引擎、百炼客户端、SQLite 棋谱库和本地 HTTP 服务 |
+| [gobang_studio/web](gobang_studio/web/) | 开局、交互棋盘、复盘、音效和设置界面 |
+| [tests](tests/) · [scripts](scripts/) | 自动化测试、浏览器测试、棋力基准与 Windows、Web 打包 |
+| [Gobang/Gobang.sln](Gobang/Gobang.sln) | 原 WinForms 项目 |
+
+2.1.0 正式版的 Windows 包在独立 Windows runner 上重新下载，经 SHA-256 校验后解压并启动，完成了对弈、复盘和导出测试。百炼用模拟接口验证，正式调用需使用自己的 Key 和可访问的百炼网关。 [正式版 CI](https://github.com/zqgtba/Gobang/actions/runs/48858156927) · [RC1 验收与棋力基准](docs/validation.md)
+
+原主分支的完整快照保存在 [backup/main-before-2.1.0-2026-12-12](https://github.com/zqgtba/Gobang/tree/backup/main-before-2.1.0-2026-12-12)。
