@@ -126,4 +126,8 @@ Windows CI 在独立 runner 上下载打包产物，校验 SHA-256，解压并�
 
 [2.2.0 测试与 AI 基准](docs/validation-2.2.0.md) · [GitHub Actions](https://github.com/zqgtba/Gobang/actions/workflows/studio.yml) · [2.1.0 RC1 基准](docs/validation.md)
 
-原主分支的完整快照保存在 [backup/main-before-1.0](https://github.com/zqgtba/Gobang/tree/backup/main-before-1.0)。
+### 版本分支与主分支
+
+新版本使用 `feature/studio-X.Y.Z` 分支，版本号与 `gobang_studio/__init__.py` 一致。GitHub Actions 在 Web、Windows 打包与启动测试通过后，检查该提交仍为分支最新提交，再将 `main` 快进到同一位置。旧版本、普通开发分支和预发布标签不会触发主分支回退。若两条分支已有不同提交，需要先合入主分支的改动并重新验证。
+
+历史版本保留对应的分支和标签。原主分支的完整快照保存在 [backup/main-before-1.0](https://github.com/zqgtba/Gobang/tree/backup/main-before-1.0)。
