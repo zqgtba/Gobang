@@ -27,11 +27,16 @@ def main():
         ], cwd=root, check=True)
         app = stage / "app" / "GobangStudio"
         (app / "START-HERE.txt").write_text(
-            "Gobang Studio\n\nDouble-click GobangStudio.exe to start. Your browser opens automatically.\n"
+            f"Gobang Studio {__version__}\n\n"
+            "请先完整解压压缩包，双击 GobangStudio.exe，浏览器将自动打开。\n"
+            "对弈时请保留程序窗口。关闭窗口即可停止本地服务。\n"
+            "本地对弈无需联网或安装 Python。百炼对手为可选功能，需自备 API Key。\n"
+            "升级时请解压到新目录。原有棋谱会自动读取，建议在棋谱库中先导出全部备份。\n\n"
+            "Double-click GobangStudio.exe to start. Your browser opens automatically.\n"
             "Keep the Gobang Studio console open while playing. Close it to stop the local server.\n"
             "Saved games: %LOCALAPPDATA%\\GobangStudio\\games.sqlite3\n"
             "The application runs offline and does not need a Python installation.\n",
-            encoding="utf-8",
+            encoding="utf-8-sig",
         )
         archive = Path(shutil.make_archive(str(stage / name), "zip", root_dir=app.parent, base_dir=app.name))
         digest = hashlib.sha256(archive.read_bytes()).hexdigest()

@@ -7,8 +7,14 @@ from pathlib import Path
 import sqlite3
 from time import time
 from uuid import uuid4
+from zipfile import ZIP_DEFLATED, ZipFile
 
 from .game import GameError
+
+SELECT_GAMES = """
+    SELECT g.*, f.id IS NOT NULL AS favorite
+    FROM games g LEFT JOIN favorites f ON g.id=f.id
+"""
 
 
 class Conflict(GameError):
@@ -45,6 +51,8 @@ class Library:
                     owner TEXT NOT NULL, expires REAL NOT NULL
                 )
             """)
+            # Keep the games table compatible with Studio 2.1's positional INSERT.
+            db.execute("CREATE TABLE IF NOT EXISTS favorites (id TEXT PRIMARY KEY REFERENCES games(id))")
 
     @contextmanager
     def connection(self):
@@ -55,18 +63,34 @@ class Library:
     @staticmethod
     def _document(row):
         return {**json.loads(row["snapshot"]), "id": row["id"], "revision": row["revision"],
-                "title": row["title"], "updated": row["updated"]}
+                "title": row["title"], "updated": row["updated"], "favorite": bool(row["favorite"])}
 
     def list(self):
         with self.connection() as db:
-            rows = db.execute("SELECT * FROM games ORDER BY updated DESC, id")
-            return [{key: record[key] for key in ("id", "title", "updated", "options", "reason", "winner")}
+            rows = db.execute(SELECT_GAMES + " ORDER BY updated DESC, g.id")
+            return [{key: record[key] for key in ("id", "revision", "title", "updated", "options",
+                                                  "reason", "winner", "archived", "favorite", "moves")}
                     | {"count": len(record["moves"])} for record in map(self._document, rows)]
+
+    def recent(self):
+        with self.connection() as db:
+            for record in map(self._document, db.execute(SELECT_GAMES + " ORDER BY updated DESC, g.id")):
+                if not record["reason"] and not record["archived"]:
+                    return {"id": record["id"], "title": record["title"], "count": len(record["moves"])}
+        return None
+
+    def export(self, stream):
+        """One consistent SQLite read, one portable JSON document per game."""
+        with self.connection() as db, ZipFile(stream, "w", compression=ZIP_DEFLATED) as archive:
+            for row in db.execute(SELECT_GAMES + " ORDER BY updated DESC, g.id"):
+                record = self._document(row)
+                fields = ("version", "id", "title", "options", "moves", "source", "winner", "reason", "favorite")
+                archive.writestr(f"gobang-{record['id']}.json", encode({k: record[k] for k in fields}))
 
     def _read(self, db, game_id):
         if not isinstance(game_id, str) or len(game_id) != 36:
             raise Missing("找不到棋谱。")
-        row = db.execute("SELECT * FROM games WHERE id=?", (game_id,)).fetchone()
+        row = db.execute(SELECT_GAMES + " WHERE g.id=?", (game_id,)).fetchone()
         if row is None:
             raise Missing("找不到棋谱。")
         return self._document(row)
@@ -75,7 +99,7 @@ class Library:
         with self.connection() as db:
             return self._read(db, game_id)
 
-    def create(self, snapshot, title=None, *, migrate=False):
+    def create(self, snapshot, title=None, *, migrate=False, favorite=False):
         title = title.strip() if isinstance(title, str) else ""
         timestamp = datetime.now(timezone.utc)
         title = title[:80] or ("旧版棋谱" if snapshot["archived"] else "对局") + " " + timestamp.astimezone().strftime("%m-%d %H:%M")
@@ -89,6 +113,25 @@ class Library:
             """, (game_id, title, timestamp.isoformat(), payload, migration))
             if migration:
                 game_id = db.execute("SELECT id FROM games WHERE migration=?", (migration,)).fetchone()[0]
+            elif favorite:
+                db.execute("INSERT INTO favorites VALUES (?)", (game_id,))
+            return self._read(db, game_id)
+
+    def edit(self, game_id, revision, title, favorite):
+        if not isinstance(title, str) or not 1 <= len(title.strip()) <= 80:
+            raise GameError("请输入 1 至 80 个字符的棋谱名称。")
+        if type(favorite) is not bool:
+            raise GameError("收藏状态无效。")
+        with self.connection() as db:
+            result = db.execute("""
+                UPDATE games SET title=?, revision=revision+1 WHERE id=? AND revision=?
+            """, (title.strip(), game_id, revision))
+            if result.rowcount != 1:
+                raise Conflict("另一窗口已保存更新。请刷新棋谱库后重试。")
+            if favorite:
+                db.execute("INSERT OR IGNORE INTO favorites VALUES (?)", (game_id,))
+            else:
+                db.execute("DELETE FROM favorites WHERE id=?", (game_id,))
             return self._read(db, game_id)
 
     def update(self, game_id, revision, snapshot):

@@ -2,8 +2,10 @@
 import argparse
 import json
 import os
+import shutil
 import sqlite3
 from pathlib import Path
+from tempfile import SpooledTemporaryFile
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
@@ -24,6 +26,8 @@ STATIC = {
     "/effects.js": ("effects.js", "text/javascript"),
     "/bailian-settings.js": ("bailian-settings.js", "text/javascript"),
     "/icon.svg": ("icon.svg", "image/svg+xml"),
+    "/landscape.webp": ("landscape.webp", "image/webp"),
+    "/library.js": ("library.js", "text/javascript"),
 }
 
 
@@ -64,9 +68,15 @@ def apply_action(game, action, payload):
     elif action == "undo":
         game = game.undo()
     elif action == "hint":
+        if "step" in payload:
+            step = payload["step"]
+            if game.archived or type(step) is not int or not 0 <= step <= len(game.moves):
+                raise GameError("无法分析该复盘位置。")
+            game = Game.replay(game.options, game.moves[:step], game.source)
         choice = analyze(game, "hard")
         return {**game.snapshot(), "hint": choice.point if choice else None,
-                "explanation": choice.explanation if choice else None}
+                "explanation": choice.explanation if choice else None,
+                "variation": choice.variation if choice else ()}
     else:
         raise GameError("未知对局操作。")
     return game.snapshot()
@@ -88,6 +98,8 @@ def dispatch_library(library, payload):
     game_id = payload.get("id")
     if action == "bailian_check":
         return bailian.check(payload.get("bailian"))
+    if action == "recent":
+        return {"game": library.recent()}
     if action == "create":
         game = Game(Options.parse(payload.get("options", {})))
         if payload.get("deferReply") is not True and game.options.engine == "local":
@@ -96,13 +108,18 @@ def dispatch_library(library, payload):
     if action in ("import", "migrate"):
         game = (import_legacy(payload["text"]) if "text" in payload
                 else read_record(payload.get("record")))
-        return library.create(game.snapshot(), payload.get("title"), migrate=action == "migrate")
+        favorite = "text" not in payload and payload["record"].get("favorite") is True
+        return library.create(game.snapshot(), payload.get("title"), migrate=action == "migrate",
+                              favorite=favorite)
     if action == "fork":
         original = library.get(game_id)
         current = original["moves"]
         # A conflict can preserve the old tab's exact local snapshot in a new record.
         if "record" in payload:
             current = read_record(payload["record"]).snapshot()["moves"]
+        elif "revision" in payload and (type(payload["revision"]) is not int
+                                       or payload["revision"] != original["revision"]):
+            raise Conflict("另一窗口已保存更新。请载入最新版或另存当前局面。")
         step = payload.get("step", len(current))
         if type(step) is not int or not 0 <= step <= len(current):
             raise GameError("派生位置无效。")
@@ -111,13 +128,15 @@ def dispatch_library(library, payload):
         options = Options.parse(payload.get("options", original["options"]))
         game = Game.replay(options, current[:step], {"format": "fork", "parentId": game_id})
         return library.create(game.snapshot(), original["title"][:76] + " 副本")
-    if action not in ("open", "move", "undo", "reply", "hint"):
+    if action not in ("open", "move", "undo", "reply", "hint", "edit"):
         raise GameError("未知棋谱库操作。")
     record = library.get(game_id)
     if action == "open":
         return record
     if type(payload.get("revision")) is not int or payload["revision"] != record["revision"]:
         raise Conflict("另一窗口已保存更新。请载入最新版或另存当前局面。")
+    if action == "edit":
+        return library.edit(game_id, record["revision"], payload.get("title"), payload.get("favorite"))
     game = read_record(record)
     if action == "reply":
         if not game.computer_turn:
@@ -128,7 +147,7 @@ def dispatch_library(library, payload):
         return {**saved, "computer": computer}
     snapshot = apply_action(game, action, payload)
     if action == "hint":
-        return {**record, "hint": snapshot["hint"], "explanation": snapshot["explanation"]}
+        return {**record, **{key: snapshot[key] for key in ("hint", "explanation", "variation")}}
     return library.update(game_id, record["revision"], snapshot)
 
 
@@ -141,7 +160,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def send_data(self, code, content_type, body):
         self.send_response(code)
-        self.send_header("Content-Type", content_type + "; charset=utf-8")
+        self.send_header("Content-Type", content_type if content_type.startswith("image/")
+                         else content_type + "; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
@@ -171,6 +191,22 @@ class Handler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         if path == "/health":
             self.send_json(200, {"status": "ok", "version": __version__})
+        elif path == "/api/library.zip" and getattr(self.server, "library", None):
+            with SpooledTemporaryFile(max_size=2 ** 20) as stream:
+                try:
+                    self.server.library.export(stream)
+                except (sqlite3.Error, OSError):
+                    self.send_json(503, {"error": "棋谱库暂时无法导出。"})
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "application/zip")
+                self.send_header("Content-Disposition", 'attachment; filename="gobang-library.zip"')
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", str(stream.tell()))
+                self.end_headers()
+                if self.command != "HEAD":
+                    stream.seek(0)
+                    shutil.copyfileobj(stream, self.wfile)
         elif path == "/api/library" and getattr(self.server, "library", None):
             try:
                 self.send_json(200, {"games": self.server.library.list()})

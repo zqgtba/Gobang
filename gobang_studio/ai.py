@@ -20,6 +20,7 @@ class Choice:
     depth: int = 0
     nodes: int = 0
     alternatives: tuple[tuple[int, int], ...] = ()
+    variation: tuple[tuple[int, int], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -70,9 +71,11 @@ def candidates(board):
 
 
 def legal(board, point, color, rule):
+    r, c = point
+    if not inside(r, c) or board[r][c]:
+        return False
     if rule != "black_forbidden" or color != BLACK:
         return True
-    r, c = point
     board[r][c] = color
     try:
         reason, _ = move_outcome(board, r, c, color, rule)
@@ -130,23 +133,73 @@ class Search:
         self.order_cache[key] = selected, threats
         return selected, threats
 
-    def creates_fork(self, move, color):
-        if move.attack < 4_000:
-            return False
+    def winning_points(self, move, color):
+        """New winning replies must share a line with this stone."""
+        if move.attack < 2_800:
+            return []
         row, col = move.point
         self.board[row][col] = color
         try:
-            wins = 0
-            for r, c in candidates(self.board):
+            wins = []
+            for dr, dc in DIRECTIONS:
                 self.check()
-                if (winning_line(self.board, r, c, color, self.rule)
-                        and legal(self.board, (r, c), color, self.rule)):
-                    wins += 1
-                    if wins == 2:
-                        return True
-            return False
+                for step in (-1, 1):
+                    for offset in range(1, 5):
+                        r, c = row + offset * step * dr, col + offset * step * dc
+                        if not inside(r, c) or self.board[r][c] == 3 - color:
+                            break
+                        if not self.board[r][c]:
+                            if (winning_line(self.board, r, c, color, self.rule)
+                                    and legal(self.board, (r, c), color, self.rule)):
+                                wins.append((r, c))
+                            break
+            return wins
         finally:
             self.board[row][col] = 0
+
+    def forcing_line(self, moves, color, remaining):
+        """Prove a win through consecutive fours, including the forced blocks.
+
+        At entry the opponent has no immediate win, or moves contains only
+        the unique legal block. Never assume the opponent ignores a counter-four.
+        """
+        forcing = []
+        for move in moves:
+            self.check()
+            if move.attack == MATE:
+                return (move.point,)
+            wins = self.winning_points(move, color)
+            if len(wins) >= 2:
+                return (move.point,)
+            if wins:
+                forcing.append((move.point, wins[0]))
+        for attack, block in forcing:
+            self.check()
+            r, c = attack
+            br, bc = block
+            self.board[r][c] = color
+            try:
+                if not legal(self.board, block, 3 - color, self.rule):
+                    return (attack,)
+                if remaining <= 1:
+                    continue
+                self.board[br][bc] = 3 - color
+                self.nodes += 1
+                replies, threats = self.ordered(color)
+                if not replies:
+                    continue
+                if replies[0].attack == MATE:
+                    return (attack, block, replies[0].point)
+                if len(threats) > 1:
+                    continue
+                if threats:
+                    replies = [reply for reply in replies if reply.defense == MATE]
+                rest = self.forcing_line(replies, color, remaining - 1)
+                if rest:
+                    return (attack, block, *rest)
+            finally:
+                self.board[r][c] = self.board[br][bc] = 0
+        return ()
 
     def search(self, color, depth, extensions, alpha, beta, ply):
         self.check()
@@ -242,12 +295,17 @@ def analyze(game, level=None, *, budget=None, node_limit=None):
         reason = "挡住对手下一手成五" if len(threats) == 1 else "对手有多个胜点，先封堵一个"
         return Choice(defense[0].point, reason)
     if not threats and search.level != "easy":
+        deadline = search.deadline
+        search.deadline = min(deadline, monotonic() + (0.085 if search.level == "hard" else 0.025))
         try:
-            for move in moves:
-                if search.creates_fork(move, color):
-                    return Choice(move.point, "形成两个独立胜点")
+            line = search.forcing_line(moves, color, 3 if search.level == "hard" else 1)
+            if line:
+                reason = "连续冲四，迫使对方应手" if len(line) > 1 else "形成对方无法完全封堵的胜点"
+                return Choice(line[0], reason, nodes=search.nodes, variation=line)
         except SearchLimit:
-            return Choice(best.point, "按攻防棋形选点")
+            pass
+        finally:
+            search.deadline = deadline
     completed = 0
     decisive = False
     if len(moves) > 1:

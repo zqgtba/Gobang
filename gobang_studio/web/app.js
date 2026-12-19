@@ -12,10 +12,11 @@ const reasonNames = {five: "连五获胜", draw: "满盘和棋", overline: "黑�
   double_four: "黑方四四禁手", double_three: "黑方三三禁手", no_legal_move: "黑方无合法落点",
   legacy_result: "旧档原始结果", legacy_unfinished: "旧档记录未结束"};
 const cells = [];
+const libraryView = setupLibrary();
 let state = {
   view: "opening", game: tabStorage.read(), cursor: 0, reviewing: false, busy: false,
   offline: false, conflict: false, message: "", error: false, hint: null, timer: null, focus: 112,
-  computerTimer: null, computerPaused: false, replying: false, placement: null, lastComputer: null,
+  computerTimer: null, computerPaused: false, replying: false, placement: null, lastComputer: null, pending: null,
 };
 
 const coordinate = ([row, col]) => COLS[col] + (row + 1);
@@ -32,7 +33,8 @@ function cpuTurn() {
 }
 
 function computerCanReply() {
-  return canAct() && state.view === "game" && !state.reviewing && cpuTurn() && !bailianSettings.open;
+  return canAct() && state.view === "game" && !state.reviewing && cpuTurn()
+    && !bailianSettings.open && !el("help-dialog").open;
 }
 
 function stopComputerTimer() {
@@ -63,8 +65,11 @@ function feedback(message = "", error = false) {
 }
 
 function setView(view, focus = true) {
+  state.pending = null;
   if (view !== "game") stopPlayback();
+  if (!state.busy && !state.offline && !state.conflict) feedback();
   state.view = view;
+  if (view === "opening") void showRecent();
   refresh();
   if (focus) el(view + "-heading").focus();
 }
@@ -78,7 +83,7 @@ function renderStatus() {
   el("load-latest").hidden = !state.conflict && !canRefreshReply;
   el("save-copy").hidden = !state.conflict;
   for (const id of ["retry", "load-latest", "save-copy", "start-game", "open-file", "migrate",
-    "configure-bailian", "configure-opening"]) {
+    "configure-bailian", "configure-opening", "resume"]) {
     el(id).disabled = state.busy;
   }
 }
@@ -108,10 +113,22 @@ function renderGame() {
   const waitingForComputer = Boolean(cpuTurn());
   const thinking = !reviewing && (state.computerTimer !== null || state.replying);
   const opponent = engine === "bailian" ? "百炼 · " + bailianSettings.model : "人机 · " + levelNames[level];
+  const active = reviewing ? (cursor ? (cursor - 1) % 2 + 1 : null) : game.winner || game.turn;
+  for (const [index, id] of ["black-seat", "white-seat"].entries()) {
+    const seat = el(id);
+    const player = index + 1;
+    seat.querySelector("span").textContent = mode === "local" || game.archived ? colorName(player)
+      : human === player ? "我方" : engine === "bailian" ? "百炼" : "电脑";
+    seat.classList.toggle("active", player === active);
+  }
+  el("rematch-panel").hidden = !game.reason || reviewing || game.archived;
+  el("swap").hidden = mode === "local";
+  el("rematch").disabled = el("swap").disabled = !canAct();
   el("game-heading").textContent = game.title;
   el("game-settings").textContent = [mode === "local" ? "本地双人" : opponent + " · 执" + colorName(human),
     ruleNames[rule], reviewing && game.reason ? gameResult(game) : null].filter(Boolean).join(" · ");
-  const status = reviewing ? "复盘 · 第 " + cursor + " 手"
+  const status = state.pending ? "再点 " + coordinate(state.pending) + " 确认"
+    : reviewing ? "复盘 · 第 " + cursor + " 手"
     : thinking ? "电脑思考中"
       : game.reason ? gameResult(game)
         : busy ? "正在处理" : waitingForComputer ? "等待电脑落子" : colorName(game.turn) + "落子";
@@ -119,13 +136,16 @@ function renderGame() {
   el("thinking-dots").hidden = !thinking;
   el("turn-state").dataset.phase = thinking ? "thinking" : !reviewing && game.reason ? "finished" : "";
   el("board-frame").classList.toggle("game-ended", Boolean(game.reason && cursor === game.moves.length && !game.archived));
-  const color = game.winner || game.turn;
+  const color = active;
   el("turn-dot").className = "turn-stone " + (color === 1 ? "black" : color === 2 ? "white" : "");
   el("save-status").textContent = offline ? "本窗口缓存 · 等待连接"
     : conflict ? "发现更新 · 等待处理" : busy && !state.replying ? "处理中…" : "已保存到本机 · 修订 " + game.revision;
   el("undo").disabled = !canAct() || reviewing || game.archived ||
     (mode === "cpu" ? game.moves.length < human : game.moves.length === 0);
-  el("hint").disabled = !canAct() || reviewing || !game.turn || waitingForComputer;
+  el("hint").disabled = !canAct() || game.archived || (reviewing
+    ? cursor === game.moves.length && !game.turn : !game.turn || waitingForComputer);
+  el("hint-label").textContent = reviewing ? "分析此局面" : "落子提示";
+  el("coach").hidden = !state.hint;
   el("reply").hidden = reviewing || !waitingForComputer || thinking;
   el("reply").disabled = !canAct();
   const {lastComputer} = state;
@@ -138,8 +158,13 @@ function renderGame() {
   for (const id of ["first", "previous"]) el(id).disabled = busy || cursor === 0;
   for (const id of ["next", "last"]) el(id).disabled = busy || cursor === game.moves.length;
   el("autoplay").disabled = busy || !game.moves.length;
+  el("timeline").max = game.moves.length;
+  el("timeline").value = cursor;
+  el("timeline").setAttribute("aria-valuetext", "第 " + cursor + " 手，共 " + game.moves.length + " 手");
+  el("timeline").disabled = busy || !game.moves.length;
   el("autoplay").textContent = state.timer ? "暂停播放" : "播放棋谱";
   el("autoplay").setAttribute("aria-pressed", String(Boolean(state.timer)));
+  el("return-live").disabled = busy;
   el("return-live").hidden = !reviewing || game.archived;
   const forkForm = el("fork-form");
   forkForm.hidden = !reviewing && !game.archived;
@@ -165,10 +190,13 @@ function renderBoard() {
     const step = occupied.get(index);
     const point = [Math.floor(index / SIZE), index % SIZE];
     const black = step % 2 === 0;
-    cell.setAttribute("aria-label", coordinate(point) + (step === undefined
-      ? "，空位" : "，" + (black ? "黑棋" : "白棋") + "，第 " + (step + 1) + " 手"));
-    cell.setAttribute("aria-disabled", String(Boolean(locked || step !== undefined)));
+    const label = coordinate(point) + (step === undefined
+      ? "，空位" : "，" + (black ? "黑棋" : "白棋") + "，第 " + (step + 1) + " 手");
+    const disabled = String(Boolean(locked || step !== undefined));
+    if (cell.getAttribute("aria-label") !== label) cell.setAttribute("aria-label", label);
+    if (cell.getAttribute("aria-disabled") !== disabled) cell.setAttribute("aria-disabled", disabled);
     cell.classList.toggle("hint", Boolean(hint && pointIndex(hint) === index));
+    cell.classList.toggle("pending", Boolean(state.pending && pointIndex(state.pending) === index));
     let stone = cell.firstElementChild;
     if (step === undefined) {
       if (stone) stone.remove();
@@ -203,31 +231,45 @@ function renderBoard() {
     }
   });
   if (placement) {
+    reveal(placement.index);
     playEffects.stone(placement.color, placement.actor);
-    if (game.reason) playEffects.finish(game);
+    if (!reviewing && game.reason) playEffects.finish(game);
   }
 }
 
+function reveal(index) {
+  if (!el("zoom-board").checked) return;
+  const view = document.querySelector(".board-scroll");
+  const rect = view.getBoundingClientRect();
+  const cell = cells[index].getBoundingClientRect();
+  if (cell.left < rect.left || cell.right > rect.right) {
+    view.scrollLeft += cell.left - rect.left + (cell.width - rect.width) / 2;
+  }
+}
+
+let listedGame;
 function renderHistory() {
   const {game, cursor, busy} = state;
   const list = el("move-list");
-  const focused = list.contains(document.activeElement) ? document.activeElement.dataset.step : null;
-  list.replaceChildren(...game.moves.map((point, index) => {
-    const row = document.createElement("li");
-    const button = document.createElement("button");
-    button.type = "button";
-    button.dataset.step = index + 1;
-    button.disabled = busy;
-    if (cursor === index + 1) button.setAttribute("aria-current", "step");
-    for (const value of [String(index + 1), colorName(index % 2 + 1), coordinate(point)]) {
-      const label = document.createElement("span");
-      label.textContent = value;
-      button.append(label);
-    }
-    row.append(button);
-    return row;
-  }));
-  if (focused) list.querySelector('[data-step="' + focused + '"]')?.focus({preventScroll: true});
+  if (listedGame !== game) {
+    listedGame = game;
+    list.replaceChildren(...game.moves.map((point, index) => {
+      const row = document.createElement("li");
+      const button = document.createElement("button");
+      button.type = "button";
+      button.dataset.step = index + 1;
+      for (const value of [String(index + 1), colorName(index % 2 + 1), coordinate(point)]) {
+        const label = document.createElement("span");
+        label.textContent = value;
+        button.append(label);
+      }
+      row.append(button);
+      return row;
+    }));
+  }
+  list.inert = busy;
+  list.querySelector("[aria-current]")?.removeAttribute("aria-current");
+  list.children[cursor - 1]?.firstChild.setAttribute("aria-current", "step");
   const current = list.querySelector("[aria-current]");
   if (current) {
     const box = list.parentElement;
@@ -243,6 +285,11 @@ function renderHistory() {
 
 function accept(game, actor = null, computer = null) {
   const previous = state.game;
+  if (previous?.id !== game.id) {
+    cells[state.focus].tabIndex = -1;
+    state.focus = 112;
+    cells[state.focus].tabIndex = 0;
+  }
   const count = game.moves.length;
   state.placement = actor && previous?.id === game.id && previous.moves.length + 1 === count
     ? {index: pointIndex(game.moves[count - 1]), color: count % 2 ? 1 : 2, actor} : null;
@@ -259,6 +306,7 @@ function accept(game, actor = null, computer = null) {
 
 async function transact(work, {reply = false} = {}) {
   if (state.busy) return;
+  state.pending = null;
   state.busy = true;
   state.replying = reply;
   feedback();
@@ -300,7 +348,13 @@ function perform(action, fields) {
     const result = await api(request);
     if (action === "hint") {
       state.hint = result.hint;
-      if (state.hint) feedback("建议 " + coordinate(state.hint) + " · " + result.explanation);
+      if (state.hint) {
+        reveal(pointIndex(state.hint));
+        const line = result.variation.length > 1
+          ? "。参考顺序 " + result.variation.map(coordinate).join(" → ") : "";
+        el("coach").textContent = colorName(state.cursor % 2 + 1) + "建议 " +
+          coordinate(state.hint) + " · " + result.explanation + line;
+      }
     } else {
       const {computer, ...game} = result;
       accept(game, isReply ? "computer" : action === "move" ? "player" : null, computer);
@@ -315,10 +369,12 @@ function stopPlayback() {
 
 function review(step) {
   stopPlayback();
+  state.pending = null;
   state.reviewing = true;
   state.cursor = Math.max(0, Math.min(state.game.moves.length, step));
   state.hint = null;
   refresh();
+  if (state.cursor) reveal(pointIndex(state.game.moves[state.cursor - 1]));
 }
 
 function autoplay() {
@@ -327,9 +383,11 @@ function autoplay() {
     review(state.cursor === state.game.moves.length ? 0 : state.cursor);
     state.timer = setInterval(() => {
       state.cursor++;
+      state.placement = {index: pointIndex(state.game.moves[state.cursor - 1]),
+        color: state.cursor % 2 ? 1 : 2, actor: "replay"};
       if (state.cursor === state.game.moves.length) stopPlayback();
       render();
-    }, 550);
+    }, 550 / Number(el("speed").value));
   }
   render();
 }
@@ -342,27 +400,23 @@ function loadGame(payload) {
   });
 }
 
-async function populateLibrary() {
-  const {games} = await api();
-  el("library-empty").hidden = games.length > 0;
-  el("library-list").replaceChildren(...games.map((game) => {
-    const row = document.createElement("li");
-    const button = document.createElement("button");
-    button.className = "secondary";
-    button.type = "button";
-    button.textContent = game.title;
-    button.addEventListener("click", () => loadGame({action: "open", id: game.id}));
-    const detail = document.createElement("span");
-    detail.textContent = [game.count + " 手", ruleNames[game.options.rule], gameResult(game),
-      new Date(game.updated).toLocaleString()].join(" · ");
-    row.append(button, detail);
-    return row;
-  }));
+async function showRecent() {
+  el("resume").hidden = true;
+  try {
+    const {game} = await api({action: "recent"});
+    if (!game || state.view !== "opening") return;
+    el("recent-title").textContent = game.title;
+    el("recent-count").textContent = game.count + " 手";
+    el("resume").onclick = () => loadGame({action: "open", id: game.id});
+    el("resume").hidden = false;
+  } catch {
+    // The optional shortcut must never block starting or restoring a game.
+  }
 }
 
 function openLibrary() {
   setView("library");
-  void transact(populateLibrary);
+  void transact(libraryView.load);
 }
 
 function updateOptions() {
@@ -429,7 +483,14 @@ board.addEventListener("click", (event) => {
   const cell = event.target.closest(".cell");
   if (!cell || cell.getAttribute("aria-disabled") !== "false") return;
   const index = Number(cell.dataset.index);
-  perform("move", {point: [Math.floor(index / SIZE), index % SIZE]});
+  const point = [Math.floor(index / SIZE), index % SIZE];
+  if (el("confirm-move").checked && (!state.pending || pointIndex(state.pending) !== index)) {
+    state.pending = point;
+    state.hint = null;
+    renderGame();
+    return;
+  }
+  perform("move", {point});
 });
 
 el("show-opening").addEventListener("click", () => setView("opening"));
@@ -437,6 +498,7 @@ el("show-game").addEventListener("click", () => setView("game"));
 el("show-library").addEventListener("click", openLibrary);
 for (const id of ["configure-bailian", "configure-opening"]) {
   el(id).addEventListener("click", () => {
+    stopPlayback();
     bailianSettings.show();
     refresh();
   });
@@ -451,39 +513,67 @@ el("toggle-sound").addEventListener("click", () => {
 });
 el("retry").addEventListener("click", () => {
   if (state.view === "game" && state.game) void loadGame(gameRequest("open"));
-  else void transact(state.view === "library" ? populateLibrary : () => api());
+  else void transact(state.view === "library" ? libraryView.load : () => api());
 });
 el("load-latest").addEventListener("click", () => loadGame(gameRequest("open")));
 el("save-copy").addEventListener("click", () => loadGame(gameRequest("fork", {record: state.game})));
 el("undo").addEventListener("click", () => perform("undo"));
-el("hint").addEventListener("click", () => perform("hint"));
+el("hint").addEventListener("click", () => perform("hint", {step: state.cursor}));
 el("reply").addEventListener("click", () => perform("reply"));
 el("first").addEventListener("click", () => review(0));
 el("previous").addEventListener("click", () => review(state.cursor - 1));
 el("next").addEventListener("click", () => review(state.cursor + 1));
 el("last").addEventListener("click", () => review(state.game.moves.length));
 el("autoplay").addEventListener("click", autoplay);
+el("timeline").addEventListener("input", (event) => review(Number(event.target.value)));
+el("speed").addEventListener("change", (event) => {
+  preferences.write("speed", event.target.value);
+  if (state.timer) {
+    stopPlayback();
+    autoplay();
+  }
+});
 el("return-live").addEventListener("click", () => {
   stopPlayback();
+  state.hint = null;
   state.reviewing = false;
   state.cursor = state.game.moves.length;
   refresh();
+  if (state.cursor) reveal(pointIndex(state.game.moves[state.cursor - 1]));
   cells[state.focus].focus({preventScroll: true});
 });
 el("move-list").addEventListener("click", (event) => {
   const button = event.target.closest("[data-step]");
   if (button) review(Number(button.dataset.step));
 });
-el("show-numbers").addEventListener("change", renderBoard);
+el("show-numbers").addEventListener("change", (event) => {
+  preferences.write("numbers", event.target.checked);
+  renderBoard();
+});
+el("confirm-move").addEventListener("change", (event) => {
+  preferences.write("confirm", event.target.checked);
+  state.pending = null;
+  renderGame();
+});
 el("zoom-board").addEventListener("change", (event) => {
   document.querySelector(".board-frame").classList.toggle("zoomed", event.target.checked);
+  const view = document.querySelector(".board-scroll");
+  view.scrollLeft = (view.scrollWidth - view.clientWidth) / 2;
 });
+function rematch(swap) {
+  const options = {...state.game.options};
+  if (swap) options.human = 3 - options.human;
+  void loadGame({action: "create", options, deferReply: true});
+}
+el("rematch").addEventListener("click", () => rematch(false));
+el("swap").addEventListener("click", () => rematch(true));
 form.addEventListener("change", updateOptions);
 form.addEventListener("submit", (event) => {
   event.preventDefault();
   const options = Object.fromEntries(new FormData(form));
   options.human = Number(options.human);
   const {title, ...settings} = options;
+  preferences.write("opening", settings);
   void loadGame({action: "create", options: settings, title, deferReply: true});
 });
 el("fork-form").addEventListener("submit", (event) => {
@@ -525,8 +615,8 @@ el("migrate").addEventListener("click", () => {
   });
 });
 el("save-file").addEventListener("click", () => {
-  const {version, options, moves, source, title, id, reason, winner} = state.game;
-  const data = new Blob([JSON.stringify({version, options, moves, source, title, id, reason, winner}, null, 2)],
+  const {version, options, moves, source, title, id, reason, winner, favorite} = state.game;
+  const data = new Blob([JSON.stringify({version, options, moves, source, title, id, reason, winner, favorite}, null, 2)],
     {type: "application/json"});
   const link = document.createElement("a");
   const url = URL.createObjectURL(data);
@@ -536,6 +626,43 @@ el("save-file").addEventListener("click", () => {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 });
 
+function setTheme(dark) {
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  el("theme").setAttribute("aria-pressed", String(dark));
+  el("theme").querySelector("use").setAttribute("href", dark ? "#sun" : "#moon");
+  document.querySelector('meta[name="theme-color"]').content = dark ? "#14201f" : "#f6f4ed";
+}
+el("theme").addEventListener("click", () => {
+  const dark = document.documentElement.dataset.theme !== "dark";
+  preferences.write("dark", dark);
+  setTheme(dark);
+});
+el("help-button").addEventListener("click", () => {
+  stopPlayback();
+  el("help-dialog").showModal();
+  refresh();
+});
+el("help-dialog").addEventListener("close", refresh);
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape" || document.querySelector("dialog[open]") || state.view !== "game" || state.busy) return;
+  if (state.pending) {
+    state.pending = null;
+    renderGame();
+  } else if (state.reviewing && !state.game.archived) el("return-live").click();
+});
+
+setTheme(preferences.read("dark", false) === true);
+el("confirm-move").checked = preferences.read("confirm", false) === true;
+el("show-numbers").checked = preferences.read("numbers", false) === true;
+el("speed").value = preferences.read("speed", "1");
+if (!el("speed").value) el("speed").value = "1";
+const savedOptions = preferences.read("opening", {});
+for (const name of ["mode", "level", "human", "engine", "rule"]) {
+  const field = form.elements[name];
+  const value = String(savedOptions[name]);
+  const choices = field.options || field;
+  if ([...choices].some((item) => item.value === value)) field.value = value;
+}
 buildBoard();
 updateOptions();
 if (state.game) {
@@ -544,5 +671,6 @@ if (state.game) {
   setView("game", false);
   void loadGame(gameRequest("open"));
 } else {
+  void showRecent();
   render();
 }

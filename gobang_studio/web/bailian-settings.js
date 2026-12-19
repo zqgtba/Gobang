@@ -37,6 +37,13 @@ const bailianSettings = (() => {
     return data;
   }
 
+  form.addEventListener("input", () => {
+    // A connection check only describes the settings that were submitted.
+    checkGeneration++;
+    testButton.disabled = false;
+    saveButton.disabled = false;
+    message();
+  });
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     const data = values();

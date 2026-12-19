@@ -72,6 +72,10 @@ def open_threes(board, row, col):
     for direction in DIRECTIONS:
         dr, dc = direction
         nearby = [(row + step * dr, col + step * dc) for step in range(-3, 4) if step]
+        # A straight four containing the new stone needs two existing partners
+        # within three intersections, even before testing the extension.
+        if sum(1 for r, c in nearby if inside(r, c) and board[r][c] == BLACK) < 2:
+            continue
         for r, c in nearby:
             if not inside(r, c) or board[r][c]:
                 continue

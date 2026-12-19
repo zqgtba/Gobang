@@ -2,7 +2,7 @@ name: Gobang Studio
 
 on:
   push:
-    branches: ['refactor/**']
+    branches: ['refactor/**', 'feature/**']
     tags: ['v*']
   pull_request:
     paths:
